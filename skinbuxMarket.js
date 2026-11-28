@@ -169,8 +169,62 @@ function normalizeListing(l, markup) {
       .map((s) => ({ name: s.name || null, icon: iconUrl(s.iconUrl || s.icon_url) })),
     price: clientPrice(l.price?.sell ?? 0, markup),
     skinbuxCents: l.price?.sell ?? null,
+    // Скільки % ціни Skinbux поверне нам, якщо трейд відкотять (пул лота).
+    refundPercent: Number.isFinite(l.reversalRefundPercent) ? l.reversalRefundPercent : null,
     inspectLink: l.inspect_link || null,
   };
+}
+
+// ---- Пули повернення при реверсі ----
+// У кожного лота Skinbux є reversalRefundPercent: скільки нам повернуть, якщо
+// трейд потім відкотять (пули 100 / 75 / 50 / 0% — залежить від джерела лота).
+// Розділ Trade продає тільки лоти зі 100%. Картки (grouped) Skinbux віддає без
+// поділу на пули, а пошук лотів без stackId нестабільний (SEARCH_UNAVAILABLE),
+// тож пул видно лише в лотах конкретного стека. Тому запам'ятовуємо, що
+// побачили в кожному розгорнутому стеку: скільки там instant-лотів зі 100% і
+// від якої ціни. Стек без них з вітрини Trade ховаємо, з ними — показуємо
+// ціну саме 100%-лота. Невідомі стеки помалу перевіряємо у фоні.
+const FULL_REFUND = 100;
+const POOL_TTL_MS = 15 * 60 * 1000;
+const VERIFY_PER_REQUEST = 6;
+const pools = new Map(); // stackId -> { at, count, minCents }
+
+function isFullRefundInstant(l) {
+  return l.deliveryType === "instant" && !(l.tradehold_days > 0) && l.available !== false && l.reversalRefundPercent === FULL_REFUND;
+}
+
+function rememberPool(stackId, rawListings) {
+  const full = rawListings.filter(isFullRefundInstant);
+  pools.set(stackId, {
+    at: Date.now(),
+    count: full.length,
+    minCents: full.length ? Math.min(...full.map((l) => l.price?.sell ?? Infinity)) : null,
+  });
+  if (pools.size > 20000) pools.delete(pools.keys().next().value);
+}
+
+function poolOf(stackId) {
+  const p = pools.get(stackId);
+  return p && Date.now() - p.at < POOL_TTL_MS ? p : null;
+}
+
+let verifying = false;
+async function verifyStacks(ids) {
+  if (verifying) return;
+  verifying = true;
+  try {
+    for (const id of ids) {
+      if (poolOf(id)) continue;
+      try {
+        // Без force: перевірка не має з'їдати ліміт у покупок і перегляду.
+        await stackData(id);
+      } catch {
+        break; // ліміт або Skinbux недоступний — наступного разу
+      }
+    }
+  } finally {
+    verifying = false;
+  }
 }
 
 // ---- Запити вітрини ----
@@ -222,16 +276,53 @@ async function searchStacks(query, markup) {
   };
 }
 
+/**
+ * Картки для розділу Trade: тільки instant, і тільки стеки, де є (або можуть
+ * бути) лоти зі 100% поверненням. Відомий стек без таких лотів — ховаємо;
+ * відомий з ними — ціна "від" саме 100%-лота. Невідомі показуємо як є
+ * (verified: false), а кілька з них перевіряємо у фоні — наступного разу
+ * картка вже буде точною або зникне.
+ */
+async function searchFullRefundInstant(query, markup) {
+  const data = await searchStacks({ ...query, delivery: "instant" }, markup);
+  const unknown = [];
+  const items = [];
+  for (const it of data.items) {
+    const pool = poolOf(it.stackId);
+    if (!pool) {
+      unknown.push(it.stackId);
+      items.push({ ...it, verified: false });
+      continue;
+    }
+    if (!pool.count) continue;
+    items.push({ ...it, price: clientPrice(pool.minCents, markup), count: pool.count, verified: true });
+  }
+  if (unknown.length) verifyStacks(unknown.slice(0, VERIFY_PER_REQUEST)).catch(() => {});
+  return { ...data, items };
+}
+
 function listingsPath(stackId) {
   const p = new URLSearchParams({ appId: String(APP_ID), stackId, limit: "200", sort: "price", maxTradeholdDays: "0" });
   return `/v2/inventory/search?${p}`;
 }
 
-/** Усі вільні лоти одного предмета (усіх типів доставки). */
-async function stackListings(stackId, markup) {
-  if (!/^[a-f0-9]{32}$/.test(String(stackId || ""))) throw new MarketError("BAD_STACK", "bad stackId");
+/** Лоти стека з кешу (або свіжі) — і заодно запам'ятати, що там з пулами. */
+async function stackData(stackId) {
   const data = await cached(`s:${stackId}`, STACK_TTL_MS, listingsPath(stackId));
-  const raw = (data.data || []).filter((l) => !(l.tradehold_days > 0) && l.available !== false);
+  rememberPool(stackId, data.data || []);
+  return data;
+}
+
+/**
+ * Усі вільні лоти одного предмета (усіх типів доставки).
+ * fullRefundOnly — тільки instant-лоти зі 100% поверненням при реверсі (Trade).
+ */
+async function stackListings(stackId, markup, { fullRefundOnly = false } = {}) {
+  if (!/^[a-f0-9]{32}$/.test(String(stackId || ""))) throw new MarketError("BAD_STACK", "bad stackId");
+  const data = await stackData(stackId);
+  const raw = (data.data || []).filter(
+    (l) => !(l.tradehold_days > 0) && l.available !== false && (!fullRefundOnly || isFullRefundInstant(l))
+  );
   const first = data.data?.[0] || null;
   return {
     item: first
@@ -260,6 +351,7 @@ async function freshListing(stackId, listingId) {
   if (!/^[a-f0-9]{32}$/.test(String(stackId || ""))) return null;
   const data = await apiGet(listingsPath(stackId), { force: true });
   cacheSet(`s:${stackId}`, data);
+  rememberPool(stackId, data.data || []);
   const l = (data.data || []).find((x) => String(x.id) === String(listingId));
   if (!l || l.tradehold_days > 0 || l.available === false) return null;
   return l;
@@ -267,7 +359,9 @@ async function freshListing(stackId, listingId) {
 
 module.exports = {
   searchStacks,
+  searchFullRefundInstant,
   stackListings,
+  FULL_REFUND,
   freshListing,
   clientPrice,
   normalizeListing,

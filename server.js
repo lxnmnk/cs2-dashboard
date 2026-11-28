@@ -2143,11 +2143,18 @@ async function ownAvailable() {
   return ownSkins.available(ownSkinsCtx(), skinbuxPurchases.reservedOwnIds());
 }
 
+// mode=trade — вітрина розділу Trade: тільки instant-лоти Skinbux зі 100%
+// поверненням при реверсі (skinbuxMarket.searchFullRefundInstant), за
+// націнкою обміну і без наших скінів.
+const isTradeMode = (v) => v === "trade";
+const marketMarkup = (mode) => (isTradeMode(mode) ? pricingSettings.get().tradeMarkup : pricingSettings.get().buyMarkup);
+
 app.get("/api/public/market", async (req, res) => {
   if (!cache.rows.length) return res.json({ ok: false, error: "PRICES_NOT_READY" });
+  const trade = isTradeMode(req.query.mode);
   // Наші скіни — окремим рядом над лотами Skinbux, лише на першій сторінці.
   let own = [];
-  if ((parseInt(req.query.page, 10) || 1) === 1) {
+  if (!trade && (parseInt(req.query.page, 10) || 1) === 1) {
     try {
       own = ownSkins.filter(await ownAvailable(), req.query).map(ownSkins.publicItem);
     } catch (err) {
@@ -2155,7 +2162,9 @@ app.get("/api/public/market", async (req, res) => {
     }
   }
   try {
-    const data = await skinbuxMarket.searchStacks(req.query, pricingSettings.get().buyMarkup);
+    const data = trade
+      ? await skinbuxMarket.searchFullRefundInstant(req.query, marketMarkup("trade"))
+      : await skinbuxMarket.searchStacks(req.query, marketMarkup());
     data.items = data.items.filter((it) => marketPriceOk(it.priceKey, it.price)).map(({ priceKey, ...rest }) => rest);
     res.json({ ok: true, ...data, own, weapons: WEAPONS });
   } catch (err) {
@@ -2168,13 +2177,14 @@ app.get("/api/public/market", async (req, res) => {
 app.get("/api/public/market/stack", async (req, res) => {
   try {
     if (!cache.rows.length) return res.json({ ok: false, error: "PRICES_NOT_READY" });
-    const data = await skinbuxMarket.stackListings(String(req.query.id || ""), pricingSettings.get().buyMarkup);
+    const trade = isTradeMode(req.query.mode);
+    const data = await skinbuxMarket.stackListings(String(req.query.id || ""), marketMarkup(req.query.mode), { fullRefundOnly: trade });
     const key = data.item?.priceKey;
     // Закупочну ціну клієнту не віддаємо: по ній видно і майданчик, і нашу
     // націнку. Лоти з цінником без ринку — ховаємо (marketPriceOk).
     const listings = data.listings.filter((l) => key && marketPriceOk(key, l.price)).map(({ skinbuxCents, ...rest }) => rest);
     // Наші скіни того ж предмета — першими: їх шлемо самі (P2P).
-    const own = key ? (await ownAvailable().catch(() => [])).filter((it) => it.priceKey === key).map(ownSkins.asLot) : [];
+    const own = key && !trade ? (await ownAvailable().catch(() => [])).filter((it) => it.priceKey === key).map(ownSkins.asLot) : [];
     const item = data.item ? (({ priceKey, ...rest }) => rest)(data.item) : null;
     res.json({ ok: true, item, listings: [...own, ...listings] });
   } catch (err) {
@@ -2229,7 +2239,8 @@ app.get("/api/account/market/recipient", async (req, res) => {
 app.post("/api/account/market/buy", async (req, res) => {
   const customer = req.session.customer;
   if (!customer) return res.status(401).json({ ok: false, error: "NOT_LOGGED_IN" });
-  const { stackId, listingId, price, giftTradeUrl } = req.body || {};
+  const { stackId, listingId, price, giftTradeUrl, mode } = req.body || {};
+  const trade = isTradeMode(mode);
   // Подарунок: трейд на чужу ссылку. Своя ж ссылка у полі — звичайна покупка.
   const gift = String(giftTradeUrl || "").trim();
   let recipientSteamId = null;
@@ -2245,6 +2256,8 @@ app.post("/api/account/market/buy", async (req, res) => {
   const notify = (text) => sendOwnerMessage(text, payoutBotCredentials());
   try {
     const id = String(listingId || "");
+    // У Trade наших скінів немає — тільки лоти Skinbux.
+    if (trade && id.startsWith("own:")) return res.status(400).json({ ok: false, error: "ITEM_GONE" });
     // "own:<id>" — наш власний скін (ownSkins.js): трейд шлемо самі.
     const purchase = id.startsWith("own:")
       ? await skinbuxPurchases.buyOwn({
@@ -2266,7 +2279,9 @@ app.post("/api/account/market/buy", async (req, res) => {
           stackId: String(stackId || ""),
           listingId: id,
           expectedPrice: Number(price),
-          markup: pricingSettings.get().buyMarkup,
+          markup: marketMarkup(mode),
+          // Trade: тільки instant зі 100% поверненням від Skinbux при реверсі.
+          ...(trade ? { minRefundPercent: skinbuxMarket.FULL_REFUND, instantOnly: true, source: "trade" } : {}),
           getBalance: customerBalanceOf,
           isAllowed: (live, price) => marketPriceOk(skinbuxMarket.priceKeyOf(live), price),
           notify,
@@ -2295,6 +2310,8 @@ function publicPurchase(p) {
     delivery: p.delivery,
     price: p.price,
     status: p.status,
+    // Реверс: скільки повернули клієнту (70% ціни).
+    refunded: p.status === "reverted" ? p.refund?.total ?? null : null,
     steamTradeId: p.steamTradeId || null,
     // Подарунок: кому пішов трейд.
     recipientSteamId: p.recipientSteamId || null,

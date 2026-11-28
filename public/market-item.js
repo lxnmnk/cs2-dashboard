@@ -11,6 +11,9 @@ const params = new URLSearchParams(location.search);
 const stackId = params.get("id") || "";
 // ?own=<id> — наш власний скін (ownSkins.js): сторінка з нашими лотами.
 const ownId = params.get("own") || "";
+// ?mode=trade — прийшли з розділу Trade ("⚡ Моментально"): тільки instant-лоти
+// Skinbux зі 100% поверненням при реверсі, ціни обміну, без наших скінів.
+const tradeMode = !ownId && params.get("mode") === "trade";
 const view = {
   delivery: ["instant", "p2p"].includes(params.get("delivery")) ? params.get("delivery") : "",
   sort: "price",
@@ -70,7 +73,7 @@ async function load() {
   const url = ownId
     ? `/api/public/market/own?id=${encodeURIComponent(ownId)}`
     : /^[a-f0-9]{32}$/.test(stackId)
-    ? `/api/public/market/stack?id=${encodeURIComponent(stackId)}`
+    ? `/api/public/market/stack?id=${encodeURIComponent(stackId)}${tradeMode ? "&mode=trade" : ""}`
     : null;
   if (!url) return showStatus(T.notFound);
   showStatus(T.loading);
@@ -83,7 +86,9 @@ async function load() {
   if (!data.ok) return showStatus(data.error === "BUSY" ? T.busy : T.loadError);
   item = data.item;
   listings = data.listings || [];
-  if (!item) return showStatus(T.soldOut);
+  // Сервер у режимі Trade і так віддає лише instant; P2P тут бути не може.
+  if (tradeMode) listings = listings.filter((l) => l.delivery === "instant");
+  if (!item) return showStatus(tradeMode ? T.tradeSoldOut : T.soldOut);
   renderHead();
   renderList();
 }
@@ -114,11 +119,15 @@ function renderHead() {
   const instant = listings.filter((l) => l.delivery === "instant");
   const p2p = listings.filter((l) => l.delivery === "p2p");
   const min = (arr) => (arr.length ? Math.min(...arr.map((l) => l.price)) : null);
-  $("itemSummary").innerHTML = [
-    [T.all, listings.length, min(listings)],
-    ["Instant", instant.length, min(instant)],
-    ["P2P", p2p.length, min(p2p)],
-  ]
+  renderTradeMode();
+  $("itemSummary").innerHTML = (tradeMode
+    ? [["⚡ Instant", instant.length, min(instant)]]
+    : [
+        [T.all, listings.length, min(listings)],
+        ["Instant", instant.length, min(instant)],
+        ["P2P", p2p.length, min(p2p)],
+      ]
+  )
     .map(
       ([label, n, price]) =>
         `<div class="item-sum"><span class="item-sum-label">${esc(label)}</span><span>${esc(T.offers.replace("{n}", n))}</span>${
@@ -126,6 +135,25 @@ function renderHead() {
         }</div>`
     )
     .join("");
+}
+
+// Режим Trade: плашка про обмін і посилання назад, без перемикача P2P.
+// Про реверс (70%) пишемо в легенді завжди — це правило всіх покупок.
+function renderTradeMode() {
+  const legend = document.querySelector(".item-legend");
+  if (legend && !legend.querySelector(".item-legend-reversal")) {
+    legend.insertAdjacentHTML("beforeend", `<span class="item-legend-reversal">↩ ${esc(T.noteReversal)}</span>`);
+  }
+  if (!tradeMode || $("itemTradeBanner")) return;
+  document.querySelector(".item-toolbar .delivery-switch")?.style.setProperty("display", "none");
+  legend?.querySelectorAll("span > .delivery-dot.p2p").forEach((d) => (d.parentElement.style.display = "none"));
+  $("itemBody").insertAdjacentHTML(
+    "afterbegin",
+    `<div id="itemTradeBanner" class="item-trade-banner">
+      <a href="${esc(T.tradeUrl)}">${esc(T.backToTrade)}</a>
+      <span>${esc(T.tradeBanner)}</span>
+    </div>`
+  );
 }
 
 function visible() {
@@ -152,7 +180,7 @@ function renderList() {
   const rows = visible();
   $("itemCount").textContent = T.offers.replace("{n}", rows.length);
   if (!rows.length) {
-    $("itemRows").innerHTML = `<div class="card-hint item-empty">${esc(listings.length ? T.nothingFiltered : T.soldOut)}</div>`;
+    $("itemRows").innerHTML = `<div class="card-hint item-empty">${esc(listings.length ? T.nothingFiltered : tradeMode ? T.tradeSoldOut : T.soldOut)}</div>`;
     return;
   }
   $("itemRows").innerHTML = rows
@@ -264,6 +292,7 @@ async function openBuy(lot) {
       )}</li>
       <li>${esc(T.noteFinal)}</li>
       <li>${esc(T.noteRefund)}</li>
+      ${lot.own ? "" : `<li><b>${esc(T.noteReversal)}</b></li>`}
     </ul>
     <div class="buy-gift">
       ${
@@ -360,7 +389,7 @@ async function confirmBuy(lot) {
     res = await fetch("/api/account/market/buy", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ stackId, listingId: lot.id, price: lot.price, ...(giftTradeUrl ? { giftTradeUrl } : {}) }),
+      body: JSON.stringify({ stackId, listingId: lot.id, price: lot.price, ...(tradeMode ? { mode: "trade" } : {}), ...(giftTradeUrl ? { giftTradeUrl } : {}) }),
     });
     data = await res.json();
   } catch {

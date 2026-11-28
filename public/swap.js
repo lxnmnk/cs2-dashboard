@@ -204,6 +204,75 @@ function renderMine() {
   });
 }
 
+// ---- "⚡ Моментально": instant-лоти Skinbux ----
+// Окрім каталогу, який ми докуповуємо під обмін руками (Telegram), праворуч
+// можна перемкнутись на склад Skinbux: такий скін клієнт купує одразу за
+// trade-баланс на сторінці предмета (/buy/item?mode=trade), і трейд шле
+// Skinbux за кілька хвилин. Тут лише лоти, за які Skinbux при реверсі
+// повертає нам 100% (сервер перевіряє це ще раз перед покупкою). Клієнту ж
+// при реверсі повертаємо 70% — так у всіх покупках, про це й рядок нижче.
+const SWAP_INSTANT_T = {
+  uk: {
+    all: "Весь каталог",
+    instant: "Моментально",
+    note: "⚡ Моментально — скіни зі складу Skinbux: купуєш одразу за trade-баланс (не вистачає — доплата з балансу), трейд прийде за кілька хвилин, без переписки.",
+    reversal: "↩ Якщо трейд потім відкотять (реверс у Steam), на баланс повернеться 70% вартості.",
+    from: "від",
+    busy: "Склад зараз не відповідає — спробуй за хвилину.",
+    itemUrl: "/buy/item",
+  },
+  ru: {
+    all: "Весь каталог",
+    instant: "Моментально",
+    note: "⚡ Моментально — скины со склада Skinbux: покупаешь сразу за trade-баланс (не хватает — доплата с баланса), трейд придёт за несколько минут, без переписки.",
+    reversal: "↩ Если трейд потом откатят (реверс в Steam), на баланс вернётся 70% стоимости.",
+    from: "от",
+    busy: "Склад сейчас не отвечает — попробуй через минуту.",
+    itemUrl: "/ru/buy/item",
+  },
+  en: {
+    all: "Full catalog",
+    instant: "Instant",
+    note: "⚡ Instant — skins from Skinbux stock: buy right away with your trade balance (the rest from your balance if needed), the trade arrives within minutes, no chat needed.",
+    reversal: "↩ If a trade is later reversed in Steam, 70% of the price is returned to your balance.",
+    from: "from",
+    busy: "Stock isn't responding right now — try again in a minute.",
+    itemUrl: "/en/buy/item",
+  },
+}[{ ru: "ru", en: "en" }[document.documentElement.lang] || "uk"];
+
+let swapSource = "all"; // all — каталог під Telegram, instant — склад Skinbux
+const swapSourceSwitch = document.createElement("div");
+swapSourceSwitch.className = "catalog-tabs swap-source-switch";
+swapSourceSwitch.innerHTML = `
+  <button class="catalog-tab active" type="button" data-source="all">${swapEscape(SWAP_INSTANT_T.all)}</button>
+  <button class="catalog-tab" type="button" data-source="instant">⚡ ${swapEscape(SWAP_INSTANT_T.instant)}</button>`;
+const swapInstantNote = document.createElement("p");
+swapInstantNote.className = "card-hint swap-instant-note";
+swapInstantNote.style.display = "none";
+swapInstantNote.textContent = SWAP_INSTANT_T.note;
+const swapReversalNote = document.createElement("p");
+swapReversalNote.className = "card-hint swap-reversal-note";
+swapReversalNote.textContent = SWAP_INSTANT_T.reversal;
+document.getElementById("swapCatalogTabs")?.before(swapSourceSwitch, swapInstantNote, swapReversalNote);
+
+swapSourceSwitch.querySelectorAll("[data-source]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (swapSource === btn.dataset.source) return;
+    swapSource = btn.dataset.source;
+    swapSourceSwitch.querySelectorAll("[data-source]").forEach((b) => b.classList.toggle("active", b === btn));
+    swapInstantNote.style.display = swapSource === "instant" ? "" : "none";
+    if (swapAnyHintEl) swapAnyHintEl.style.display = swapSource === "instant" ? "none" : "";
+    swapOursLoading.style.display = "none";
+    oursPage = 1;
+    runOursSearch();
+  });
+});
+
+function swapInstantUrl(it) {
+  return `${SWAP_INSTANT_T.itemUrl}?${new URLSearchParams({ id: it.stackId, mode: "trade" })}`;
+}
+
 // ---- Права панель: вітрина і пошук по всьому каталогу ----
 // Ціни на сервері з'являються не миттєво (після рестарту снапшот збирається
 // хвилину-другу), і в цей момент вітрина порожня — тому не пишемо одразу
@@ -267,16 +336,23 @@ async function runOursSearch() {
   if (query) params.set("q", query);
   if (swapCategory) params.set("category", swapCategory);
 
-  const data = await fetch(`/api/public/catalog?${params}`)
+  const instant = swapSource === "instant";
+  const data = await fetch(`/api/public/${instant ? "market" : "catalog"}?${params}`)
     .then((r) => r.json())
     .catch(() => ({ ok: false, items: [] }));
 
   // Поки відповідь ішла, людина могла змінити фільтр — тоді ця вже не потрібна.
   if (seq !== oursSearchSeq) return;
 
+  if (instant && !data.ok) {
+    swapOursGrid.innerHTML = `<p class="swap-empty">${swapEscape(SWAP_INSTANT_T.busy)}</p>`;
+    renderOursPager({ page: 1, pages: 1 });
+    return;
+  }
   const items = data.items || [];
   oursPages = data.pages || 1;
-  rememberOurs(items);
+  // Моментальні скіни в кошик Telegram не йдуть — їх купують на сторінці предмета.
+  if (!instant) rememberOurs(items);
   swapOurs = items;
   renderOurs({ searched: true });
   renderOursPager(data);
@@ -325,6 +401,24 @@ function renderOurs({ searched = false } = {}) {
   if (!visible.length) {
     const message = searched || isSearching() ? SWAP_T.searchEmpty : SWAP_T.nothingFound;
     swapOursGrid.innerHTML = `<p class="swap-empty">${swapEscape(message)}</p>`;
+    return;
+  }
+
+  // Склад Skinbux: картка — посилання на сторінку предмета з лотами і float.
+  if (swapSource === "instant") {
+    swapOursGrid.innerHTML = visible
+      .map((it) => {
+        const img = it.icon ? `<img src="${swapEscape(it.icon)}" alt="" loading="lazy" />` : "";
+        const wear = [it.wear, it.phase].filter(Boolean).join(" · ");
+        return `
+        <a class="swap-card swap-card-instant" href="${swapEscape(swapInstantUrl(it))}">
+          <span class="swap-card-instant-tag">⚡</span>
+          ${img}
+          <div class="swap-card-name">${swapEscape(it.name)}<span class="swap-card-wear">${swapEscape(wear)}</span></div>
+          <span class="swap-card-price">${swapEscape(SWAP_INSTANT_T.from)} ${swapMoney(it.price)}</span>
+        </a>`;
+      })
+      .join("");
     return;
   }
 

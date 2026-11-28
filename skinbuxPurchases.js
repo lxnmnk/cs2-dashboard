@@ -11,9 +11,14 @@
 //      баланс клієнта, тож двічі її не витратити.
 //   5. POST /v1/transaction/buy з trade-посиланням клієнта: Skinbux списує
 //      гроші з нашого мерчант-балансу і сам шле клієнту трейд.
-//   6. sync() раз на хвилину питає статус: completed — готово; cancelled /
-//      reverted — трейд не відбувся, Skinbux повернув гроші нам, а ми
-//      повертаємо клієнту (status refunded — сума знову в балансі).
+//   6. sync() раз на хвилину питає статус: completed — готово; cancelled —
+//      трейд не відбувся, Skinbux повернув гроші нам, а ми повертаємо клієнту
+//      (status refunded — сума знову в балансі). reverted — трейд прийняли,
+//      а потім відкотили в Steam (реверс): клієнту повертаємо лише
+//      REVERSAL_CLIENT_REFUND (70%) ціни, про це сказано на всіх сторінках
+//      покупки. Skinbux нам при реверсі повертає reversalRefundPercent лота
+//      (пули: 100 / 75 / 50 / 0%), тому в розділі Trade продаємо тільки
+//      лоти зі 100%.
 //
 // Мережева помилка на кроці 5 — невідомо, купилось чи ні. Тоді не повертаємо
 // гроші одразу (status unknown), а шукаємо транзакцію за нашим externalId; не
@@ -30,9 +35,29 @@ const BASE = "https://api.skinbux.com/v1";
 const UNKNOWN_GIVE_UP_MS = 10 * 60 * 1000;
 // Статуси, у яких гроші клієнта вважаються витраченими.
 const SPENT = new Set(["pending", "sent", "completed", "unknown", "mixed"]);
-const REFUND_STATUSES = new Set(["cancelled", "reverted"]);
+// Частка ціни, яку повертаємо клієнту, якщо трейд відкотили (status reverted).
+const REVERSAL_CLIENT_REFUND = 0.7;
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+/** Скільки з кожного гаманця реально витрачено: для reverted — без повернених 70%. */
+function spentOf(p) {
+  if (SPENT.has(p.status)) return { trade: p.paid?.trade || 0, available: p.paid?.available || 0 };
+  if (p.status === "reverted") {
+    return {
+      trade: round2((p.paid?.trade || 0) - (p.refund?.trade || 0)),
+      available: round2((p.paid?.available || 0) - (p.refund?.available || 0)),
+    };
+  }
+  return { trade: 0, available: 0 };
+}
+
+/** Повернення клієнту за реверс — пропорційно до того, з яких гаманців платив. */
+function reversalRefund(p) {
+  const trade = round2((p.paid?.trade || 0) * REVERSAL_CLIENT_REFUND);
+  const available = round2((p.paid?.available || 0) * REVERSAL_CLIENT_REFUND);
+  return { trade, available, total: round2(trade + available) };
+}
 
 function loadAll() {
   try {
@@ -60,9 +85,10 @@ function update(id, patch) {
 function spentFor(steamId) {
   const out = { available: 0, trade: 0 };
   for (const p of loadAll()) {
-    if (p.steamId !== String(steamId) || !SPENT.has(p.status)) continue;
-    out.available = round2(out.available + (p.paid?.available || 0));
-    out.trade = round2(out.trade + (p.paid?.trade || 0));
+    if (p.steamId !== String(steamId)) continue;
+    const s = spentOf(p);
+    out.available = round2(out.available + s.available);
+    out.trade = round2(out.trade + s.trade);
   }
   return out;
 }
@@ -123,7 +149,9 @@ async function skinbuxBuy(apiKey, body) {
  * getBalance(steamId) -> { available, hold, trade } уже з поправками і покупками.
  * Повертає запис покупки; кидає BuyError з code для відповіді клієнту.
  */
-function buy({ steamId, tradeUrl, recipientSteamId = null, recipientName = null, stackId, listingId, expectedPrice, markup, getBalance, isAllowed = () => true, notify = async () => {} }) {
+// minRefundPercent — з якого пулу Skinbux дозволено купити (reversalRefundPercent
+// лота): Trade купує тільки зі 100%. instantOnly — тільки склад Skinbux, без P2P.
+function buy({ steamId, tradeUrl, recipientSteamId = null, recipientName = null, stackId, listingId, expectedPrice, markup, minRefundPercent = 0, instantOnly = false, source = "buy", getBalance, isAllowed = () => true, notify = async () => {} }) {
   return exclusive(async () => {
     const apiKey = process.env.SKINBUX_API_KEY;
     if (!apiKey) throw new BuyError("NOT_CONFIGURED", "SKINBUX_API_KEY не задан");
@@ -136,6 +164,8 @@ function buy({ steamId, tradeUrl, recipientSteamId = null, recipientName = null,
     // Та сама перевірка, що на вітрині: лот за ціною без ринку (наліпка за
     // $148 000) не продаємо, навіть якщо хтось дістукався до нього напряму.
     if (!isAllowed(live, listing.price)) throw new BuyError("ITEM_GONE", "price out of market");
+    if (instantOnly && listing.delivery !== "instant") throw new BuyError("ITEM_GONE", "not instant");
+    if ((Number(live.reversalRefundPercent) || 0) < minRefundPercent) throw new BuyError("ITEM_GONE", "refund pool too low");
     if (Number.isFinite(expectedPrice) && listing.price > expectedPrice + 0.009) {
       throw new BuyError("PRICE_CHANGED", "price changed", { price: listing.price });
     }
@@ -162,6 +192,9 @@ function buy({ steamId, tradeUrl, recipientSteamId = null, recipientName = null,
       delivery: listing.delivery,
       price: listing.price,
       skinbuxCents: listing.skinbuxCents,
+      // Скільки Skinbux поверне нам, якщо трейд відкотять.
+      skinbuxRefundPercent: listing.refundPercent,
+      source,
       paid: { trade: fromTrade, available: fromAvailable },
       tradeUrl,
       ...(recipientSteamId ? { recipientSteamId: String(recipientSteamId), recipientName } : {}),
@@ -184,7 +217,8 @@ function buy({ steamId, tradeUrl, recipientSteamId = null, recipientName = null,
       notify(
         `🛒 Клиент купил с сайта: ${record.name}` +
           (record.float != null ? ` (float ${record.float.toFixed(6)})` : "") +
-          `\n${record.delivery === "instant" ? "Instant" : "P2P"} · клиенту $${record.price.toFixed(2)}, Skinbux $${(record.skinbuxCents / 100).toFixed(2)}` +
+          `\n${record.delivery === "instant" ? "Instant" : "P2P"}${source === "trade" ? " · раздел Trade" : ""} · клиенту $${record.price.toFixed(2)}, Skinbux $${(record.skinbuxCents / 100).toFixed(2)}` +
+          `\nПри реверсе Skinbux вернёт ${record.skinbuxRefundPercent ?? "?"}%` +
           `\nSteam ID ${record.steamId} · Skinbux #${res?.id ?? "?"}` +
           giftLine(record)
       ).catch(() => {});
@@ -354,7 +388,8 @@ async function sync({ notify = async () => {} } = {}) {
     }
     const raw = st.status || st.overall?.status;
     let next = p.status;
-    if (REFUND_STATUSES.has(raw)) next = "refunded";
+    if (raw === "cancelled") next = "refunded";
+    else if (raw === "reverted") next = "reverted";
     else if (raw === "completed") next = "completed";
     else if (raw === "mixed") next = "mixed";
     else if (p.status === "unknown") next = "sent";
@@ -365,6 +400,18 @@ async function sync({ notify = async () => {} } = {}) {
       changed++;
       if (next === "refunded") {
         notify(`↩️ Трейд не состоялся (${raw}): ${p.name} — $${p.price.toFixed(2)} вернулись клиенту ${p.steamId} на баланс`).catch(() => {});
+      }
+      if (next === "reverted") {
+        const refund = reversalRefund(p);
+        patch.refund = refund;
+        const sbxRefund = st.totals?.refundedCents ?? st.refundedCents ?? null;
+        if (sbxRefund != null) patch.skinbuxRefundedCents = sbxRefund;
+        notify(
+          `⚠️ Трейд откатили (реверс): ${p.name}\n` +
+            `Клиенту ${p.steamId} вернули 70% — $${refund.total.toFixed(2)} из $${p.price.toFixed(2)}.\n` +
+            `Skinbux по пулу лота возвращает ${p.skinbuxRefundPercent ?? "?"}%` +
+            (sbxRefund != null ? ` (пока вернул $${(sbxRefund / 100).toFixed(2)})` : "")
+        ).catch(() => {});
       }
       if (next === "mixed") notify(`⚠️ Покупка ${p.name}: Skinbux вернул статус mixed — проверь руками`).catch(() => {});
     }
@@ -385,8 +432,13 @@ function spentCentsBetween(fromIso, toIso) {
   for (const p of loadAll()) {
     const t = new Date(p.createdAt).getTime();
     // Наші скіни з балансу Skinbux грошей не беруть.
-    if (p.kind === "own" || t < from || t > to || !SPENT.has(p.status)) continue;
-    sum += p.skinbuxCents || 0;
+    if (p.kind === "own" || t < from || t > to) continue;
+    if (SPENT.has(p.status)) sum += p.skinbuxCents || 0;
+    // Реверс: Skinbux повертає нам лише свій відсоток пулу.
+    else if (p.status === "reverted") {
+      const back = p.skinbuxRefundedCents ?? Math.round(((p.skinbuxCents || 0) * (p.skinbuxRefundPercent ?? 0)) / 100);
+      sum += Math.max(0, (p.skinbuxCents || 0) - back);
+    }
   }
   return sum;
 }
@@ -395,8 +447,10 @@ function spentCentsBetween(fromIso, toIso) {
 function totalsBySteamId() {
   const out = {};
   for (const p of loadAll()) {
-    if (!SPENT.has(p.status)) continue;
-    out[p.steamId] = round2((out[p.steamId] || 0) + p.price);
+    const s = spentOf(p);
+    const spent = round2(s.trade + s.available);
+    if (!spent) continue;
+    out[p.steamId] = round2((out[p.steamId] || 0) + spent);
   }
   return out;
 }
@@ -418,4 +472,5 @@ module.exports = {
   spentCentsBetween,
   BuyError,
   SPENT,
+  REVERSAL_CLIENT_REFUND,
 };
