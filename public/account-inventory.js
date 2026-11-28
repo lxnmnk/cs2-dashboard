@@ -665,13 +665,28 @@ const sellOfferModal = createSellOfferModal({
   receivedText: (sale, holdDays) => {
     // Сума в тій же валюті, що й решта сторінки — інакше після продажу
     // людина бачила долари там, де щойно дивилась на гривні.
-    const amount = price(sale.totalPrice);
-    if (sale.status !== "hold") return fillSaleText(CFG.receivedAvailableText, { amount });
+    const amount = `<div class="sell-received-amount">${escapeHtml(price(sale.totalPrice))}</div>`;
+    const fill = (t, vars) => escapeHtml(t || "").replace(/\{(\w+)\}/g, (m, k) => (k in vars ? escapeHtml(String(vars[k])) : m));
+    if (sale.status !== "hold") return `${amount}<p class="sell-received-when">${fill(CFG.receivedAvailableWhen, {})}</p>`;
+    // Сума — крупно, під нею коли; далі три кроки, щоб було видно, на
+    // якому з них людина зараз, і дрібне пояснення про холд Steam.
     const days = holdDays || 7;
     const unlockAt = sale.unlockAt ? new Date(sale.unlockAt) : new Date(Date.now() + days * 86400000);
     const date = unlockAt.toLocaleDateString(CFG.dateLocale, { day: "numeric", month: "long" });
-    return fillSaleText(CFG.receivedHoldText, { amount, date, days });
+    const short = unlockAt.toLocaleDateString(CFG.dateLocale, { day: "numeric", month: "short" });
+    const steps = (CFG.receivedSteps || [])
+      .map((t, i) => {
+        const cls = i === 0 ? "is-done" : i === 1 ? "is-current" : "";
+        return `<li class="${cls}"><span class="step-dot">${i === 0 ? "✓" : i + 1}</span><span class="step-label">${fill(t, { days, date: short })}</span></li>`;
+      })
+      .join("");
+    return `${amount}
+      <p class="sell-received-when">${fill(CFG.receivedWhen, { date, days })}</p>
+      ${steps ? `<ol class="sell-received-steps">${steps}</ol>` : ""}
+      <p class="sell-received-note">${fill(CFG.receivedHoldNote, { days })}</p>`;
   },
+  // "Продати ще" — людина саме в інвентарі, просто закриваємо вікно.
+  receivedSecondary: CFG.sellMoreBtn ? { label: CFG.sellMoreBtn } : null,
   // Вікна "Мої угоди" більше немає — угоди живуть на сторінці профілю.
   receivedButton: {
     label: CFG.myDealsBtn,
@@ -684,14 +699,6 @@ const sellOfferModal = createSellOfferModal({
     loadInventory({ refresh: true });
   },
 });
-
-// Шаблон з {amount}/{date}/{days}: сам текст екрануємо, підставлені значення
-// виділяємо жирним.
-function fillSaleText(template, vars) {
-  return escapeHtml(template || "").replace(/\{(\w+)\}/g, (m, key) =>
-    key in vars ? `<b>${escapeHtml(String(vars[key]))}</b>` : m
-  );
-}
 
 // Кнопка "Оновити": просить сервер сходити в Steam повз кеш. Потрібна, бо
 // щойно отриманий предмет інакше не з'явиться, доки кеш не протухне.

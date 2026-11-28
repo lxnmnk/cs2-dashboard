@@ -28,6 +28,7 @@
    * receivedText(sale, holdDays) — готовий HTML абзацу "гроші надійдуть...":
    *        у кабінеті це холд на 7 днів, в обміні — trade-баланс одразу.
    * receivedButton — необовʼязкова кнопка під ним: { label, onClick }.
+   * receivedSecondary — друга, тихіша кнопка: { label, onClick }.
    * onFinished(sale) — угоду прийняли або скасували: сторінці час оновити
    *        інвентар і баланс (sale === null, якщо скасовано).
    */
@@ -39,6 +40,7 @@
     texts,
     receivedText,
     receivedButton,
+    receivedSecondary,
     onFinished,
   }) {
     const T = texts || {};
@@ -96,18 +98,21 @@
 
     function showReceived(sale, holdDays) {
       stopWatch();
-      if (title) title.textContent = T.receivedTitle || defaultTitle;
+      // Порожній receivedTitle — шапка без заголовка: інакше він дублює lead.
+      if (title) title.textContent = T.receivedTitle ?? defaultTitle;
       body.innerHTML = `
         <div class="sell-received">
           <div class="sell-received-icon">✓</div>
-          <p class="sell-received-lead">${esc(T.receivedLead)}</p>
-          <p class="sell-received-text">${receivedText ? receivedText(sale, holdDays) : ""}</p>
+          ${T.receivedLead ? `<p class="sell-received-lead">${esc(T.receivedLead)}</p>` : ""}
+          <div class="sell-received-text">${receivedText ? receivedText(sale, holdDays) : ""}</div>
           ${receivedButton ? `<button id="sellOfferDoneBtn" class="btn-gold" type="button">${esc(receivedButton.label)}</button>` : ""}
+          ${receivedSecondary ? `<button id="sellOfferMoreBtn" class="sell-received-more" type="button">${esc(receivedSecondary.label)}</button>` : ""}
         </div>`;
-      if (receivedButton) {
-        document.getElementById("sellOfferDoneBtn").addEventListener("click", () => {
+      for (const [id, btn] of [["sellOfferDoneBtn", receivedButton], ["sellOfferMoreBtn", receivedSecondary]]) {
+        if (!btn) continue;
+        document.getElementById(id).addEventListener("click", () => {
           close();
-          receivedButton.onClick?.();
+          btn.onClick?.();
         });
       }
       onFinished?.(sale);
