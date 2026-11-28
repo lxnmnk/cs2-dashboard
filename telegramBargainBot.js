@@ -40,7 +40,9 @@ function helpText() {
     "/counters on|off — отвечать на контр-офферы",
     "/reserve 1000 — сколько $ всегда оставлять на балансе",
     "/ttl 30 — через сколько минут отменять барг без ответа (не меньше 30)",
-    "/discount 10 — скидка, если лот её не сообщает",
+    "/discount 10 — скидка, если лот сообщает только мин. цену",
+    "/limit 5 30 — сколько баргов можно в час и в сутки (антиспам CSFloat)",
+    "/resume — снять паузу баргов после блока CSFloat раньше срока",
     "/rules — правила покупки (номера, проценты)",
     "/rule 2 off | /rule 2 on — выключить / включить правило",
     "/rule 2 8 10 — поменять проценты правила (подробно в /rules)",
@@ -217,6 +219,18 @@ function startTelegramBargainBot(getRows, config) {
         if (!(n > 0 && n < 100)) return reply("Формат: /discount 10");
         bargainer.setSetting("assumedMaxDiscountPercent", n);
         return reply(bargainer.statusText());
+      case "/limit": {
+        const perDay = parseInt(b, 10);
+        if (!(Number.isInteger(n) && n >= 1 && Number.isInteger(perDay) && perDay >= n)) {
+          return reply("Формат: /limit 5 30 — баргов в час и в сутки (в сутки не меньше, чем в час)");
+        }
+        bargainer.setSetting("maxOffersPerHour", n);
+        bargainer.setSetting("maxOffersPerDay", perDay);
+        return reply(bargainer.statusText());
+      }
+      case "/resume":
+        bargainer.resume();
+        return reply("Пауза снята. Если CSFloat ещё держит блок, первая же попытка вернёт паузу.\n\n" + bargainer.statusText());
       case "/rules":
         return reply(rulesText(bargainer.settings().rules, bargainer.isOverridden("rules")));
       case "/rule": {

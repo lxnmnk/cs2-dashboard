@@ -34,6 +34,18 @@
 //   POST   /offers/:id/accept          — принять контр-оффер продавца
 //   POST   /offers/:id/counter-offer {price} — ответить контром
 // Если CSFloat какой-то из них не примет — ошибка придёт в Telegram.
+//
+// Антиспам CSFloat. 28.11.2026 за ~2 часа ушло 43 барга (половину отклонили)
+// плюс десятки попыток на лоты, где продавец отключил офферы, — CSFloat
+// ответил "Your account has been sending offer spam lately, you need to wait a
+// few days" и закрыл барги на несколько дней. Поэтому:
+//   - лот без max_offer_discount и min_offer_price — офферы у продавца
+//     выключены ("offers aren't enabled"), барг не шлём (купить сразу можно);
+//   - не больше maxOffersPerHour / maxOffersPerDay попыток барга (считаем
+//     каждую отправку, и удачную, и нет: CSFloat видит все);
+//   - ответ "offer spam" — пауза баргов на SPAM_PAUSE_MS (покупки без барга
+//     и приём контр-офферов идут дальше), 429 — пауза RATE_PAUSE_MS; в обоих
+//     случаях остальные лоты в этом проходе не трогаем.
 const fs = require("fs");
 const path = require("path");
 const { api } = require("./csfloatAutoList");
@@ -49,9 +61,13 @@ const DEFAULTS = {
   dryRun: false,
   reserveUsd: 1000,
   ttlMinutes: 30,
-  // Если лот не сообщает max_offer_discount — считаем, что продавец пускает
-  // барги до столько % от цены.
+  // Если лот сообщает только min_offer_price, без max_offer_discount, —
+  // считаем, что продавец пускает барги до столько % от цены. Лот без обоих
+  // полей офферов не принимает вовсе.
   assumedMaxDiscountPercent: 10,
+  // Сколько баргов (включая контры и неудачные попытки) можно отправить.
+  maxOffersPerHour: 5,
+  maxOffersPerDay: 30,
   // Лот проходит правила уже по полной цене — покупаем сразу, без барга.
   autoBuy: true,
   // Отвечать на контр-офферы продавцов (принять / контр на контр).
@@ -84,6 +100,10 @@ const MIN_TTL_MINUTES = 30;
 const TICK_MS = 60 * 1000;
 const CALL_GAP_MS = 1200;
 const ERROR_REPEAT_MS = 15 * 60 * 1000;
+// CSFloat пишет "wait a few days" — ждём трое суток.
+const SPAM_PAUSE_MS = 72 * 60 * 60 * 1000;
+const RATE_PAUSE_MS = 15 * 60 * 1000;
+const isSpamError = (err) => /offer spam|wait a few days/i.test(err?.message || "");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cents = (usd) => Math.round(usd * 100);
@@ -178,6 +198,8 @@ function bargainPrice(listing, row, cfg, sources) {
   let priceCents = listCents;
 
   if (!buyNow) {
+    // Продавец выключил офферы — CSFloat ответит "offers aren't enabled".
+    if (listing.maxOfferDiscount == null && listing.minOfferPrice == null) return null;
     const maxDiscountPct =
       listing.maxOfferDiscount != null ? listing.maxOfferDiscount / 100 : cfg.assumedMaxDiscountPercent;
     let lo = Math.ceil(listCents * (1 - maxDiscountPct / 100));
@@ -247,6 +269,62 @@ function createBargainer({ config, notify, getRows = () => [] }) {
 
   function openSumCents() {
     return openOffers().reduce((s, [, o]) => s + cents(o.price), 0);
+  }
+
+  // ---- Антиспам: лимит попыток и пауза ----
+  const fmtTime = (ms) =>
+    new Date(ms).toLocaleString("ru-RU", { timeZone: "Europe/Kyiv", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+  function attemptsWithin(ms) {
+    const since = Date.now() - ms;
+    return (state.offerAttempts || []).filter((t) => Date.parse(t) > since).length;
+  }
+
+  function recordAttempt() {
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    state.offerAttempts = [...(state.offerAttempts || []).filter((t) => Date.parse(t) > dayAgo), new Date().toISOString()];
+  }
+
+  function pausedUntil() {
+    const until = Date.parse(state.offersPausedUntil || "");
+    return until > Date.now() ? until : null;
+  }
+
+  /** Почему сейчас нельзя слать новый барг (null — можно). */
+  function offerBlock(cfg) {
+    const until = pausedUntil();
+    if (until) return `пауза до ${fmtTime(until)} (${state.offersPauseReason || "CSFloat"})`;
+    if (attemptsWithin(24 * 60 * 60 * 1000) >= cfg.maxOffersPerDay) return `лимит ${cfg.maxOffersPerDay} баргов за сутки`;
+    if (attemptsWithin(60 * 60 * 1000) >= cfg.maxOffersPerHour) return `лимит ${cfg.maxOffersPerHour} баргов в час`;
+    return null;
+  }
+
+  /**
+   * Ошибка CSFloat на отправке барга/контра. true — дальше в этом проходе
+   * ничего не шлём (спам-блок или 429).
+   */
+  async function onOfferError(err, what) {
+    if (isSpamError(err)) {
+      const until = Date.now() + SPAM_PAUSE_MS;
+      state.offersPausedUntil = new Date(until).toISOString();
+      state.offersPauseReason = "CSFloat: offer spam";
+      saveState(state);
+      console.error(`[csfloat-bargain] ${what}: ${err.message}`);
+      await notify(
+        `⛔ CSFloat закрыл нам барги за спам: «${err.message}».\n` +
+          `Новые барги и контры не шлю до ${fmtTime(until)}. Покупки по полной цене и приём контр-офферов продавцов работают.\n` +
+          `Лимит теперь: ${settings().maxOffersPerHour} в час / ${settings().maxOffersPerDay} в сутки (/limit). Снять паузу раньше — /resume.`
+      ).catch(() => {});
+      return true;
+    }
+    if (err?.status === 429) {
+      state.offersPausedUntil = new Date(Date.now() + RATE_PAUSE_MS).toISOString();
+      state.offersPauseReason = "CSFloat 429";
+      saveState(state);
+      await reportError("send:429", `${what}: CSFloat 429 — пауза баргов ${RATE_PAUSE_MS / 60000} мин`);
+      return true;
+    }
+    return false;
   }
 
   /** Сколько можно потратить на новый барг прямо сейчас (в центах). */
@@ -357,19 +435,29 @@ function createBargainer({ config, notify, getRows = () => [] }) {
     }
 
     if (maxCents > cents(o.price)) {
+      // Контр — тоже оффер: на паузе (спам-блок CSFloat) не шлём. Лимит
+      // в час/сутки контры не останавливает — это уже идущий торг.
+      const until = pausedUntil();
+      if (until) {
+        await notify(`💬 Контр-оффер, но барги на паузе до ${fmtTime(until)} — реши сам (наш потолок $${usd(maxCents)}): ${head}\n${o.url}`).catch(() => {});
+        return;
+      }
       let res;
+      const what = `не ответил контром (${o.name}, $${usd(maxCents)})`;
       try {
+        recordAttempt();
         res = await api(apiKey(), "POST", `/offers/${counterId}/counter-offer`, { price: maxCents });
       } catch (err) {
         // Нет такого эндпоинта — новый барг по лоту тоже отвечает продавцу.
         if (![404, 405].includes(err.status)) {
-          await reportError(`counter-send:${err.status || "x"}`, `не ответил контром (${o.name}, $${usd(maxCents)}): ${err.message}`);
+          if (!(await onOfferError(err, what))) await reportError(`counter-send:${err.status || "x"}`, `${what}: ${err.message}`);
           return;
         }
         try {
+          recordAttempt();
           res = await api(apiKey(), "POST", "/offers", { contract_id: o.listingId, price: maxCents, cancel_previous_offer: true });
         } catch (err2) {
-          await reportError(`counter-send:${err2.status || "x"}`, `не ответил контром (${o.name}, $${usd(maxCents)}): ${err2.message}`);
+          if (!(await onOfferError(err2, what))) await reportError(`counter-send:${err2.status || "x"}`, `${what}: ${err2.message}`);
           return;
         }
       }
@@ -466,6 +554,8 @@ function createBargainer({ config, notify, getRows = () => [] }) {
     for (const c of ordered) {
       const price = cents(c.offerPrice);
       if (price > budget.free) continue; // дорогой — ждёт, пока освободятся деньги; дешевле может влезть
+      // Барг сейчас нельзя (пауза или лимит) — лот ждёт в очереди; покупки идут.
+      if (!c.buyNow && offerBlock(cfg)) continue;
       queue.delete(c.listing.id);
       state.tried[c.listing.id] = new Date().toISOString();
 
@@ -543,6 +633,8 @@ function createBargainer({ config, notify, getRows = () => [] }) {
           await notify(`🛒 Купил: ${buyLine}`).catch(() => {});
         } catch (err) {
           await reportError(`buy:${err.status || "x"}`, `не купил ${record.name} за $${usd(price)}: ${err.message}`);
+          // 429 — CSFloat просит притормозить: остальное — на следующем тике.
+          if (err.status === 429) break;
         }
         saveState(state);
         await sleep(CALL_GAP_MS);
@@ -560,6 +652,7 @@ function createBargainer({ config, notify, getRows = () => [] }) {
       }
 
       try {
+        recordAttempt();
         const res = await api(apiKey(), "POST", "/offers", {
           contract_id: c.listing.id,
           price,
@@ -587,10 +680,21 @@ function createBargainer({ config, notify, getRows = () => [] }) {
           }
         }
       } catch (err) {
-        await reportError(`send:${err.status || "x"}`, `барг не отправился (${record.name}, $${usd(price)}): ${err.message}`);
+        const what = `барг не отправился (${record.name}, $${usd(price)})`;
+        if (await onOfferError(err, what)) {
+          saveState(state);
+          break;
+        }
+        await reportError(`send:${err.status || "x"}`, `${what}: ${err.message}`);
       }
       saveState(state);
       await sleep(CALL_GAP_MS);
+    }
+    // Упёрлись в суточный лимит — скажем один раз за сутки.
+    const block = offerBlock(cfg);
+    if (block && /сутки/.test(block) && state.dailyLimitNotified !== new Date().toISOString().slice(0, 10)) {
+      state.dailyLimitNotified = new Date().toISOString().slice(0, 10);
+      await notify(`⏸ Автобарг: ${block} — новые барги продолжу, когда окно освободится. Покупки по полной цене идут. Поменять — /limit`).catch(() => {});
     }
   }
 
@@ -660,6 +764,13 @@ function createBargainer({ config, notify, getRows = () => [] }) {
     saveState(state);
   }
 
+  /** Снять паузу баргов (после спам-блока CSFloat или 429) раньше срока. */
+  function resume() {
+    delete state.offersPausedUntil;
+    delete state.offersPauseReason;
+    saveState(state);
+  }
+
   /** Убрать настройку из бота — снова действует config.json. */
   function resetSetting(key) {
     delete state.settings[key];
@@ -677,7 +788,9 @@ function createBargainer({ config, notify, getRows = () => [] }) {
       `Отвечать на контр-офферы: ${cfg.answerCounters ? "да (принять до потолка / контр по потолку)" : "нет"}`,
       `Резерв на балансе: $${cfg.reserveUsd}`,
       `Отмена без ответа через: ${cfg.ttlMinutes} мин`,
-      `Скидка, если лот её не сообщает: до ${cfg.assumedMaxDiscountPercent}%`,
+      `Скидка, если лот сообщает только мин. цену: до ${cfg.assumedMaxDiscountPercent}%`,
+      `Лимит баргов: ${cfg.maxOffersPerHour} в час / ${cfg.maxOffersPerDay} в сутки (отправлено: ${attemptsWithin(3600000)} за час, ${attemptsWithin(86400000)} за сутки)`,
+      `Новые барги: ${offerBlock(cfg) ? `⏸ нельзя — ${offerBlock(cfg)}` : "можно"}`,
       `Баланс в /me уже без замороженного под барги: ${state.reservesBalance == null ? "узнаю после первого барга (пока вычитаю висящие сам)" : state.reservesBalance ? "да" : "нет (вычитаю висящие сам)"}`,
       `Висит баргов: ${open.length} на $${usd(openSumCents())}`,
       `В очереди ждут денег: ${queue.size}`,
@@ -701,6 +814,7 @@ function createBargainer({ config, notify, getRows = () => [] }) {
     settings,
     setSetting,
     resetSetting,
+    resume,
     isOverridden: (key) => Object.prototype.hasOwnProperty.call(state.settings, key),
     statusText,
     bargainPrice: (listing, row) => bargainPrice(listing, row, settings(), config.sources),
