@@ -44,7 +44,7 @@
           <h1 id="itemName" class="item-title"></h1>
           <div id="itemSummary" class="item-summary"></div>
           <div class="item-legend">
-            <span><span class="delivery-dot instant"></span>Instant — в наличии, трейд за несколько минут</span>
+            <span><span class="delivery-dot instant"></span>Instant — мгновенный обмен: скин на складе, трейд за несколько минут</span>
             <span><span class="delivery-dot p2p"></span>P2P — отдаёт продавец, трейд до 12 часов</span>
           </div>
         </div>
@@ -53,7 +53,7 @@
       <div class="item-toolbar">
         <div class="delivery-switch" role="group">
           <button class="delivery-btn" type="button" data-delivery="">Все</button>
-          <button class="delivery-btn" type="button" data-delivery="instant"><span class="delivery-dot instant"></span>Instant</button>
+          <button class="delivery-btn" type="button" data-delivery="instant" data-tip="Instant — мгновенный обмен: скин уже на складе, трейд придёт автоматически за несколько минут."><span class="delivery-dot instant"></span>Instant</button>
           <button class="delivery-btn" type="button" data-delivery="p2p"><span class="delivery-dot p2p"></span>P2P</button>
         </div>
         <input id="floatMin" class="item-float-input" type="number" step="0.001" min="0" max="1" placeholder="Float от" />
@@ -121,7 +121,7 @@
       "pattern": "Паттерн",
       "inspect": "Осмотреть в игре",
       "buy": "Купить",
-      "instantTip": "Instant — в наличии, трейд за несколько минут",
+      "instantTip": "Instant — мгновенный обмен: скин уже на складе, трейд придёт автоматически за несколько минут.",
       "p2pTip": "P2P — отдаёт продавец, трейд до 12 часов",
       "checking": "Проверяю баланс...",
       "needLogin": "Чтобы купить, войди через Steam — оплата с баланса на сайте.",
@@ -139,7 +139,9 @@
       "noteP2p": "P2P: трейд от продавца может идти до 12 часов.",
       "noteFinal": "После подтверждения покупку не отменить.",
       "noteRefund": "Если трейд не состоится, деньги вернутся на баланс автоматически.",
-      "noteReversal": "Если трейд потом откатят (реверс в Steam), на баланс вернётся 70% стоимости.",
+      "noteReversal": "Моментальный лот: если трейд потом откатят (реверс в Steam), на баланс вернётся 70% стоимости.",
+      "noteReversalP2p": "P2P: при реверсе трейда возврат не предусмотрен.",
+      "legendReversal": "Реверс трейда в Steam: за моментальный лот вернём 70% стоимости, за P2P — возврата нет.",
       "tradeBanner": "⚡ Моментально для обмена: только лоты со склада Skinbux, трейд за несколько минут. Сначала платишь trade-балансом, не хватает — остальное с основного баланса.",
       "backToTrade": "← К обмену",
       "tradeUrl": "/ru/trade",
@@ -159,7 +161,7 @@
       "errGeneric": "Не удалось купить. Попробуй ещё раз или напиши нам в Telegram.",
       "topUp": "Пополнить USDT",
       "myPurchases": "Мои покупки",
-      "refundNote": "Статус покупки — в профиле, вкладка «Покупки». Если трейд отменят, деньги сами вернутся на баланс. Если трейд потом откатят (реверс в Steam), вернём 70% стоимости.",
+      "refundNote": "Статус покупки — в профиле, вкладка «Покупки». Если трейд отменят, деньги сами вернутся на баланс.",
       "giftToggle": "Отправить на другую trade-ссылку (подарок)",
       "giftNoOwnLink": "В профиле нет твоей trade-ссылки. Вставь ссылку человека, которому отправить скин, или",
       "giftWarn": "Трейд придёт владельцу этой ссылки — принять его должен он. Платишь ты со своего баланса; если трейд не состоится, деньги вернутся тебе. Отправленный скин вернуть не сможем — проверь профиль.",

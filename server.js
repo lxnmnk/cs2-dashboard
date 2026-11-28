@@ -2164,7 +2164,7 @@ app.get("/api/public/market", async (req, res) => {
   try {
     const data = trade
       ? await skinbuxMarket.searchFullRefundInstant(req.query, marketMarkup("trade"))
-      : await skinbuxMarket.searchStacks(req.query, marketMarkup());
+      : await skinbuxMarket.searchBuyable(req.query, marketMarkup());
     data.items = data.items.filter((it) => marketPriceOk(it.priceKey, it.price)).map(({ priceKey, ...rest }) => rest);
     res.json({ ok: true, ...data, own, weapons: WEAPONS });
   } catch (err) {
@@ -2280,8 +2280,11 @@ app.post("/api/account/market/buy", async (req, res) => {
           listingId: id,
           expectedPrice: Number(price),
           markup: marketMarkup(mode),
-          // Trade: тільки instant зі 100% поверненням від Skinbux при реверсі.
-          ...(trade ? { minRefundPercent: skinbuxMarket.FULL_REFUND, instantOnly: true, source: "trade" } : {}),
+          // Trade: тільки instant зі 100% поверненням від Skinbux при реверсі;
+          // /buy: instant — з пулів від 75%, P2P — будь-які (без повернення).
+          ...(trade
+            ? { minRefundPercent: skinbuxMarket.FULL_REFUND, instantOnly: true, source: "trade" }
+            : { minRefundPercent: skinbuxMarket.MIN_INSTANT_REFUND }),
           getBalance: customerBalanceOf,
           isAllowed: (live, price) => marketPriceOk(skinbuxMarket.priceKeyOf(live), price),
           notify,
@@ -2310,7 +2313,7 @@ function publicPurchase(p) {
     delivery: p.delivery,
     price: p.price,
     status: p.status,
-    // Реверс: скільки повернули клієнту (70% ціни).
+    // Реверс: скільки повернули клієнту (instant — 70% ціни, P2P — 0).
     refunded: p.status === "reverted" ? p.refund?.total ?? null : null,
     steamTradeId: p.steamTradeId || null,
     // Подарунок: кому пішов трейд.

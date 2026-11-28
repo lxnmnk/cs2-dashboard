@@ -52,8 +52,10 @@ function purchaseState(p) {
       return ["is-done", W.stDone, W.hintDone];
     case "refunded":
       return ["is-cancel", W.stRefunded, W.hintRefunded.replace("{price}", wMoney(p.price))];
-    // Трейд прийняли, а потім відкотили в Steam: повертаємо 70% ціни.
+    // Трейд прийняли, а потім відкотили в Steam: за моментальний лот
+    // повертаємо 70% ціни, за P2P — нічого (refunded 0).
     case "reverted":
+      if (p.refunded === 0) return ["is-cancel", W.stReverted, W.hintRevertedP2p];
       return [
         "is-cancel",
         W.stReverted,

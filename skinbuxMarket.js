@@ -45,11 +45,14 @@ const round2 = (n) => Math.round(n * 100) / 100;
 
 // ---- Ліміт і кеш ----
 const calls = [];
-function takeCall() {
+function callsLastMinute() {
   const now = Date.now();
   while (calls.length && now - calls[0] > 60000) calls.shift();
-  if (calls.length >= SITE_CALLS_PER_MIN) return false;
-  calls.push(now);
+  return calls.length;
+}
+function takeCall() {
+  if (callsLastMinute() >= SITE_CALLS_PER_MIN) return false;
+  calls.push(Date.now());
   return true;
 }
 
@@ -184,21 +187,40 @@ function normalizeListing(l, markup) {
 // побачили в кожному розгорнутому стеку: скільки там instant-лотів зі 100% і
 // від якої ціни. Стек без них з вітрини Trade ховаємо, з ними — показуємо
 // ціну саме 100%-лота. Невідомі стеки помалу перевіряємо у фоні.
+//
+// /buy продає instant-лоти лише з пулів 75 і 100% (клієнту при реверсі
+// повертаємо 70%, тож з пулів 50 / 0% кожен реверс — збиток). P2P-лоти в
+// Skinbux усі з пулу 0%; їх лишаємо, але клієнту прямо пишемо, що при
+// реверсі P2P повернення немає. Для карток /buy так само пам'ятаємо, від
+// якої ціни в стеку є дозволені instant- і P2P-лоти.
 const FULL_REFUND = 100;
+const MIN_INSTANT_REFUND = 75;
 const POOL_TTL_MS = 15 * 60 * 1000;
 const VERIFY_PER_REQUEST = 6;
-const pools = new Map(); // stackId -> { at, count, minCents }
+const pools = new Map(); // stackId -> { at, full, instant, p2p: { count, minCents } }
+
+const isFree = (l) => !(l.tradehold_days > 0) && l.available !== false;
+const isInstant = (l) => l.deliveryType === "instant";
 
 function isFullRefundInstant(l) {
-  return l.deliveryType === "instant" && !(l.tradehold_days > 0) && l.available !== false && l.reversalRefundPercent === FULL_REFUND;
+  return isInstant(l) && isFree(l) && l.reversalRefundPercent === FULL_REFUND;
+}
+
+/** Лот, який можна продати на /buy: P2P — будь-який, instant — з пулу від 75%. */
+function isBuyable(l) {
+  return isFree(l) && (!isInstant(l) || (Number(l.reversalRefundPercent) || 0) >= MIN_INSTANT_REFUND);
+}
+
+function poolStats(list) {
+  return { count: list.length, minCents: list.length ? Math.min(...list.map((l) => l.price?.sell ?? Infinity)) : null };
 }
 
 function rememberPool(stackId, rawListings) {
-  const full = rawListings.filter(isFullRefundInstant);
   pools.set(stackId, {
     at: Date.now(),
-    count: full.length,
-    minCents: full.length ? Math.min(...full.map((l) => l.price?.sell ?? Infinity)) : null,
+    full: poolStats(rawListings.filter(isFullRefundInstant)),
+    instant: poolStats(rawListings.filter((l) => isInstant(l) && isBuyable(l))),
+    p2p: poolStats(rawListings.filter((l) => !isInstant(l) && isBuyable(l))),
   });
   if (pools.size > 20000) pools.delete(pools.keys().next().value);
 }
@@ -215,6 +237,8 @@ async function verifyStacks(ids) {
   try {
     for (const id of ids) {
       if (poolOf(id)) continue;
+      // Фонова перевірка бере не більше половини ліміту вітрини.
+      if (callsLastMinute() >= SITE_CALLS_PER_MIN / 2) break;
       try {
         // Без force: перевірка не має з'їдати ліміт у покупок і перегляду.
         await stackData(id);
@@ -284,7 +308,26 @@ async function searchStacks(query, markup) {
  * картка вже буде точною або зникне.
  */
 async function searchFullRefundInstant(query, markup) {
-  const data = await searchStacks({ ...query, delivery: "instant" }, markup);
+  return searchByPool({ ...query, delivery: "instant" }, markup, (pool) => pool.full);
+}
+
+/**
+ * Картки /buy: як у Trade, але дозволені instant-лоти з пулів 75/100% і всі
+ * P2P (з урахуванням фільтра доставки). Ціна "від" — найдешевший дозволений лот.
+ */
+async function searchBuyable(query, markup) {
+  const pick = (pool) => {
+    const parts = query.delivery === "instant" ? [pool.instant] : query.delivery === "p2p" ? [pool.p2p] : [pool.instant, pool.p2p];
+    const live = parts.filter((s) => s.count);
+    return live.length ? { count: live.reduce((n, s) => n + s.count, 0), minCents: Math.min(...live.map((s) => s.minCents)) } : { count: 0 };
+  };
+  return searchByPool(query, markup, pick);
+}
+
+// Відомий стек без потрібних лотів — ховаємо, з ними — ціна й кількість саме
+// по них. Невідомі показуємо як є (verified: false) і кілька перевіряємо у фоні.
+async function searchByPool(query, markup, pick) {
+  const data = await searchStacks(query, markup);
   const unknown = [];
   const items = [];
   for (const it of data.items) {
@@ -294,8 +337,9 @@ async function searchFullRefundInstant(query, markup) {
       items.push({ ...it, verified: false });
       continue;
     }
-    if (!pool.count) continue;
-    items.push({ ...it, price: clientPrice(pool.minCents, markup), count: pool.count, verified: true });
+    const s = pick(pool);
+    if (!s.count) continue;
+    items.push({ ...it, price: clientPrice(s.minCents, markup), count: s.count, verified: true });
   }
   if (unknown.length) verifyStacks(unknown.slice(0, VERIFY_PER_REQUEST)).catch(() => {});
   return { ...data, items };
@@ -315,14 +359,13 @@ async function stackData(stackId) {
 
 /**
  * Усі вільні лоти одного предмета (усіх типів доставки).
- * fullRefundOnly — тільки instant-лоти зі 100% поверненням при реверсі (Trade).
+ * fullRefundOnly — тільки instant-лоти зі 100% поверненням при реверсі (Trade);
+ * інакше — лоти, дозволені для /buy (isBuyable).
  */
 async function stackListings(stackId, markup, { fullRefundOnly = false } = {}) {
   if (!/^[a-f0-9]{32}$/.test(String(stackId || ""))) throw new MarketError("BAD_STACK", "bad stackId");
   const data = await stackData(stackId);
-  const raw = (data.data || []).filter(
-    (l) => !(l.tradehold_days > 0) && l.available !== false && (!fullRefundOnly || isFullRefundInstant(l))
-  );
+  const raw = (data.data || []).filter(fullRefundOnly ? isFullRefundInstant : isBuyable);
   const first = data.data?.[0] || null;
   return {
     item: first
@@ -360,8 +403,10 @@ async function freshListing(stackId, listingId) {
 module.exports = {
   searchStacks,
   searchFullRefundInstant,
+  searchBuyable,
   stackListings,
   FULL_REFUND,
+  MIN_INSTANT_REFUND,
   freshListing,
   clientPrice,
   normalizeListing,

@@ -44,7 +44,7 @@
           <h1 id="itemName" class="item-title"></h1>
           <div id="itemSummary" class="item-summary"></div>
           <div class="item-legend">
-            <span><span class="delivery-dot instant"></span>Instant — in stock, trade within minutes</span>
+            <span><span class="delivery-dot instant"></span>Instant — instant exchange: the skin is in stock, trade within minutes</span>
             <span><span class="delivery-dot p2p"></span>P2P — delivered by the seller, trade within 12 hours</span>
           </div>
         </div>
@@ -53,7 +53,7 @@
       <div class="item-toolbar">
         <div class="delivery-switch" role="group">
           <button class="delivery-btn" type="button" data-delivery="">All</button>
-          <button class="delivery-btn" type="button" data-delivery="instant"><span class="delivery-dot instant"></span>Instant</button>
+          <button class="delivery-btn" type="button" data-delivery="instant" data-tip="Instant — instant exchange: the skin is already in stock, the trade offer arrives automatically within minutes."><span class="delivery-dot instant"></span>Instant</button>
           <button class="delivery-btn" type="button" data-delivery="p2p"><span class="delivery-dot p2p"></span>P2P</button>
         </div>
         <input id="floatMin" class="item-float-input" type="number" step="0.001" min="0" max="1" placeholder="Float from" />
@@ -121,7 +121,7 @@
       "pattern": "Pattern",
       "inspect": "Inspect in game",
       "buy": "Buy",
-      "instantTip": "Instant — in stock, trade within minutes",
+      "instantTip": "Instant — instant exchange: the skin is already in stock, the trade offer arrives automatically within minutes.",
       "p2pTip": "P2P — delivered by the seller, trade within 12 hours",
       "checking": "Checking your balance...",
       "needLogin": "Sign in with Steam to buy — you pay from your site balance.",
@@ -139,7 +139,9 @@
       "noteP2p": "P2P: the seller's trade can take up to 12 hours.",
       "noteFinal": "Once confirmed, the purchase can't be cancelled.",
       "noteRefund": "If the trade doesn't go through, the money returns to your balance automatically.",
-      "noteReversal": "If the trade is later reversed in Steam, 70% of the price is returned to your balance.",
+      "noteReversal": "Instant lot: if the trade is later reversed in Steam, 70% of the price is returned to your balance.",
+      "noteReversalP2p": "P2P: no refund if the trade is reversed.",
+      "legendReversal": "Trade reversed in Steam: for an instant lot we return 70% of the price, for P2P there is no refund.",
       "tradeBanner": "⚡ Instant for trade: only Skinbux stock lots, the trade arrives within minutes. Your trade balance is used first; if it's not enough, the rest comes from your main balance.",
       "backToTrade": "← Back to trade",
       "tradeUrl": "/en/trade",
@@ -159,7 +161,7 @@
       "errGeneric": "Couldn't buy. Try again or message us on Telegram.",
       "topUp": "Top up with USDT",
       "myPurchases": "My purchases",
-      "refundNote": "Purchase status is in your profile, «Purchases» tab. If the trade is cancelled, the money returns to your balance automatically. If the trade is later reversed in Steam, we return 70% of the price.",
+      "refundNote": "Purchase status is in your profile, «Purchases» tab. If the trade is cancelled, the money returns to your balance automatically.",
       "giftToggle": "Send to another trade link (gift)",
       "giftNoOwnLink": "Your profile has no trade link. Paste the trade link of the person to send the skin to, or",
       "giftWarn": "The trade goes to the owner of this link — they have to accept it. You pay from your balance; if the trade doesn't go through, the money returns to you. We can't get a sent skin back — check the profile.",

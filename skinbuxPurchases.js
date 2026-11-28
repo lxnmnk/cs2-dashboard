@@ -14,11 +14,12 @@
 //   6. sync() раз на хвилину питає статус: completed — готово; cancelled —
 //      трейд не відбувся, Skinbux повернув гроші нам, а ми повертаємо клієнту
 //      (status refunded — сума знову в балансі). reverted — трейд прийняли,
-//      а потім відкотили в Steam (реверс): клієнту повертаємо лише
-//      REVERSAL_CLIENT_REFUND (70%) ціни, про це сказано на всіх сторінках
-//      покупки. Skinbux нам при реверсі повертає reversalRefundPercent лота
-//      (пули: 100 / 75 / 50 / 0%), тому в розділі Trade продаємо тільки
-//      лоти зі 100%.
+//      а потім відкотили в Steam (реверс): за instant-лот клієнту повертаємо
+//      лише REVERSAL_CLIENT_REFUND (70%) ціни, за P2P — нічого (так написано
+//      на сторінках покупки; частка зберігається в покупці як reversalShare).
+//      Skinbux нам при реверсі повертає reversalRefundPercent лота
+//      (пули: 100 / 75 / 50 / 0%; P2P — завжди 0%), тому instant-лоти на /buy
+//      беремо лише з пулів від 75%, а в розділі Trade — тільки зі 100%.
 //
 // Мережева помилка на кроці 5 — невідомо, купилось чи ні. Тоді не повертаємо
 // гроші одразу (status unknown), а шукаємо транзакцію за нашим externalId; не
@@ -52,10 +53,17 @@ function spentOf(p) {
   return { trade: 0, available: 0 };
 }
 
+/** Яку частку ціни повертаємо клієнту при реверсі: instant — 70%, P2P — 0. */
+function reversalShareFor(delivery) {
+  return delivery === "instant" ? REVERSAL_CLIENT_REFUND : 0;
+}
+
 /** Повернення клієнту за реверс — пропорційно до того, з яких гаманців платив. */
 function reversalRefund(p) {
-  const trade = round2((p.paid?.trade || 0) * REVERSAL_CLIENT_REFUND);
-  const available = round2((p.paid?.available || 0) * REVERSAL_CLIENT_REFUND);
+  // Покупки до появи reversalShare купували з обіцянкою 70%.
+  const share = Number.isFinite(p.reversalShare) ? p.reversalShare : REVERSAL_CLIENT_REFUND;
+  const trade = round2((p.paid?.trade || 0) * share);
+  const available = round2((p.paid?.available || 0) * share);
   return { trade, available, total: round2(trade + available) };
 }
 
@@ -149,8 +157,10 @@ async function skinbuxBuy(apiKey, body) {
  * getBalance(steamId) -> { available, hold, trade } уже з поправками і покупками.
  * Повертає запис покупки; кидає BuyError з code для відповіді клієнту.
  */
-// minRefundPercent — з якого пулу Skinbux дозволено купити (reversalRefundPercent
-// лота): Trade купує тільки зі 100%. instantOnly — тільки склад Skinbux, без P2P.
+// minRefundPercent — з якого пулу Skinbux дозволено купити instant-лот
+// (reversalRefundPercent): /buy — від 75%, Trade — тільки 100%. На P2P не діє
+// (там завжди 0%, клієнт бачить, що повернення немає). instantOnly — тільки
+// склад Skinbux, без P2P.
 function buy({ steamId, tradeUrl, recipientSteamId = null, recipientName = null, stackId, listingId, expectedPrice, markup, minRefundPercent = 0, instantOnly = false, source = "buy", getBalance, isAllowed = () => true, notify = async () => {} }) {
   return exclusive(async () => {
     const apiKey = process.env.SKINBUX_API_KEY;
@@ -165,7 +175,9 @@ function buy({ steamId, tradeUrl, recipientSteamId = null, recipientName = null,
     // $148 000) не продаємо, навіть якщо хтось дістукався до нього напряму.
     if (!isAllowed(live, listing.price)) throw new BuyError("ITEM_GONE", "price out of market");
     if (instantOnly && listing.delivery !== "instant") throw new BuyError("ITEM_GONE", "not instant");
-    if ((Number(live.reversalRefundPercent) || 0) < minRefundPercent) throw new BuyError("ITEM_GONE", "refund pool too low");
+    if (listing.delivery === "instant" && (Number(live.reversalRefundPercent) || 0) < minRefundPercent) {
+      throw new BuyError("ITEM_GONE", "refund pool too low");
+    }
     if (Number.isFinite(expectedPrice) && listing.price > expectedPrice + 0.009) {
       throw new BuyError("PRICE_CHANGED", "price changed", { price: listing.price });
     }
@@ -194,6 +206,8 @@ function buy({ steamId, tradeUrl, recipientSteamId = null, recipientName = null,
       skinbuxCents: listing.skinbuxCents,
       // Скільки Skinbux поверне нам, якщо трейд відкотять.
       skinbuxRefundPercent: listing.refundPercent,
+      // А скільки ми повернемо клієнту (частка ціни) — те, що він бачив при покупці.
+      reversalShare: reversalShareFor(listing.delivery),
       source,
       paid: { trade: fromTrade, available: fromAvailable },
       tradeUrl,
@@ -408,7 +422,9 @@ async function sync({ notify = async () => {} } = {}) {
         if (sbxRefund != null) patch.skinbuxRefundedCents = sbxRefund;
         notify(
           `⚠️ Трейд откатили (реверс): ${p.name}\n` +
-            `Клиенту ${p.steamId} вернули 70% — $${refund.total.toFixed(2)} из $${p.price.toFixed(2)}.\n` +
+            (refund.total > 0
+              ? `Клиенту ${p.steamId} вернули $${refund.total.toFixed(2)} из $${p.price.toFixed(2)}.\n`
+              : `Клиенту ${p.steamId} ничего не вернули (P2P — без возврата, $${p.price.toFixed(2)}).\n`) +
             `Skinbux по пулу лота возвращает ${p.skinbuxRefundPercent ?? "?"}%` +
             (sbxRefund != null ? ` (пока вернул $${(sbxRefund / 100).toFixed(2)})` : "")
         ).catch(() => {});

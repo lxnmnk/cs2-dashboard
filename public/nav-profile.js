@@ -140,3 +140,59 @@ document.addEventListener("click", (e) => {
   const title = e.target.closest(".filters-panel .filters-head h3");
   if (title) title.closest(".filters-panel").classList.toggle("is-open");
 });
+
+// Підказки data-tip (наприклад, що таке Instant): одна плаваюча бульбашка на
+// сторінку, з position: fixed — щоб її не обрізали контейнери з overflow:
+// hidden (перемикач Instant / P2P). Миша — при наведенні, клавіатура — при
+// фокусі, телефон — при дотику (зникає за кілька секунд або від дотику поруч).
+(function dataTipTooltips() {
+  let bubble = null;
+  let owner = null;
+  let hideTimer = 0;
+  function show(el) {
+    const text = el.getAttribute("data-tip");
+    if (!text) return;
+    if (!bubble) {
+      bubble = document.createElement("div");
+      bubble.className = "data-tip-bubble";
+      bubble.setAttribute("role", "tooltip");
+      document.body.appendChild(bubble);
+    }
+    owner = el;
+    bubble.textContent = text;
+    bubble.classList.add("is-on");
+    const r = el.getBoundingClientRect();
+    const b = bubble.getBoundingClientRect();
+    const left = Math.max(8, Math.min(r.left + r.width / 2 - b.width / 2, window.innerWidth - b.width - 8));
+    const above = r.top - b.height - 8;
+    bubble.style.left = `${left}px`;
+    bubble.style.top = `${above >= 8 ? above : r.bottom + 8}px`;
+  }
+  function hide() {
+    clearTimeout(hideTimer);
+    owner = null;
+    bubble?.classList.remove("is-on");
+  }
+  document.addEventListener("pointerover", (e) => {
+    if (e.pointerType === "touch") return;
+    const el = e.target.closest?.("[data-tip]");
+    if (el && el !== owner) show(el);
+  });
+  document.addEventListener("pointerout", (e) => {
+    if (e.pointerType === "touch" || !owner) return;
+    if (!owner.contains(e.relatedTarget)) hide();
+  });
+  document.addEventListener("focusin", (e) => {
+    const el = e.target.closest?.("[data-tip]");
+    if (el) show(el);
+  });
+  document.addEventListener("focusout", hide);
+  document.addEventListener("pointerdown", (e) => {
+    const el = e.target.closest?.("[data-tip]");
+    if (e.pointerType !== "touch" || !el) return hide();
+    show(el);
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(hide, 4000);
+  });
+  window.addEventListener("scroll", hide, { passive: true });
+})();

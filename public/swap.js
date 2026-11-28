@@ -210,11 +210,12 @@ function renderMine() {
 // trade-баланс на сторінці предмета (/buy/item?mode=trade), і трейд шле
 // Skinbux за кілька хвилин. Тут лише лоти, за які Skinbux при реверсі
 // повертає нам 100% (сервер перевіряє це ще раз перед покупкою). Клієнту ж
-// при реверсі повертаємо 70% — так у всіх покупках, про це й рядок нижче.
+// при реверсі повертаємо 70% — як за будь-який моментальний лот, про це й рядок нижче.
 const SWAP_INSTANT_T = {
   uk: {
     all: "Весь каталог",
     instant: "Моментально",
+    tip: "Моментально — миттєвий обмін: скін уже на складі, купуєш одразу, трейд прийде автоматично за кілька хвилин.",
     note: "⚡ Моментально — скіни зі складу Skinbux: купуєш одразу за trade-баланс (не вистачає — доплата з балансу), трейд прийде за кілька хвилин, без переписки.",
     reversal: "↩ Якщо трейд потім відкотять (реверс у Steam), на баланс повернеться 70% вартості.",
     from: "від",
@@ -224,6 +225,7 @@ const SWAP_INSTANT_T = {
   ru: {
     all: "Весь каталог",
     instant: "Моментально",
+    tip: "Моментально — мгновенный обмен: скин уже на складе, покупаешь сразу, трейд придёт автоматически за несколько минут.",
     note: "⚡ Моментально — скины со склада Skinbux: покупаешь сразу за trade-баланс (не хватает — доплата с баланса), трейд придёт за несколько минут, без переписки.",
     reversal: "↩ Если трейд потом откатят (реверс в Steam), на баланс вернётся 70% стоимости.",
     from: "от",
@@ -233,6 +235,7 @@ const SWAP_INSTANT_T = {
   en: {
     all: "Full catalog",
     instant: "Instant",
+    tip: "Instant — instant exchange: the skin is already in stock, you buy right away and the trade offer arrives automatically within minutes.",
     note: "⚡ Instant — skins from Skinbux stock: buy right away with your trade balance (the rest from your balance if needed), the trade arrives within minutes, no chat needed.",
     reversal: "↩ If a trade is later reversed in Steam, 70% of the price is returned to your balance.",
     from: "from",
@@ -246,7 +249,7 @@ const swapSourceSwitch = document.createElement("div");
 swapSourceSwitch.className = "catalog-tabs swap-source-switch";
 swapSourceSwitch.innerHTML = `
   <button class="catalog-tab active" type="button" data-source="all">${swapEscape(SWAP_INSTANT_T.all)}</button>
-  <button class="catalog-tab" type="button" data-source="instant">⚡ ${swapEscape(SWAP_INSTANT_T.instant)}</button>`;
+  <button class="catalog-tab" type="button" data-source="instant" data-tip="${swapEscape(SWAP_INSTANT_T.tip)}">⚡ ${swapEscape(SWAP_INSTANT_T.instant)}</button>`;
 const swapInstantNote = document.createElement("p");
 swapInstantNote.className = "card-hint swap-instant-note";
 swapInstantNote.style.display = "none";
@@ -412,7 +415,7 @@ function renderOurs({ searched = false } = {}) {
         const wear = [it.wear, it.phase].filter(Boolean).join(" · ");
         return `
         <a class="swap-card swap-card-instant" href="${swapEscape(swapInstantUrl(it))}">
-          <span class="swap-card-instant-tag">⚡</span>
+          <span class="swap-card-instant-tag" data-tip="${swapEscape(SWAP_INSTANT_T.tip)}">⚡</span>
           ${img}
           <div class="swap-card-name">${swapEscape(it.name)}<span class="swap-card-wear">${swapEscape(wear)}</span></div>
           <span class="swap-card-price">${swapEscape(SWAP_INSTANT_T.from)} ${swapMoney(it.price)}</span>

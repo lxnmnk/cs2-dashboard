@@ -39,7 +39,7 @@ function esc(s) {
 }
 
 function deliveryBadge(d) {
-  return `<span class="delivery-tag ${d}" title="${esc(d === "instant" ? T.instantTip : T.p2pTip)}"><span class="delivery-dot ${d}"></span>${
+  return `<span class="delivery-tag ${d}" tabindex="0" data-tip="${esc(d === "instant" ? T.instantTip : T.p2pTip)}"><span class="delivery-dot ${d}"></span>${
     d === "instant" ? "Instant" : "P2P"
   }</span>`;
 }
@@ -137,12 +137,18 @@ function renderHead() {
     .join("");
 }
 
+// Що буде при реверсі саме цього лота: моментальний — 70%, P2P — нічого.
+const reversalNote = (lot) => (lot.delivery === "instant" ? T.noteReversal : T.noteReversalP2p);
+const afterBuyNote = (lot) => (lot.own ? T.refundNote : `${T.refundNote} ${reversalNote(lot)}`);
+
 // Режим Trade: плашка про обмін і посилання назад, без перемикача P2P.
-// Про реверс (70%) пишемо в легенді завжди — це правило всіх покупок.
+// Про реверс пишемо в легенді завжди: моментальний лот — 70%, P2P — без
+// повернення (у Trade лише моментальні).
 function renderTradeMode() {
   const legend = document.querySelector(".item-legend");
   if (legend && !legend.querySelector(".item-legend-reversal")) {
-    legend.insertAdjacentHTML("beforeend", `<span class="item-legend-reversal">↩ ${esc(T.noteReversal)}</span>`);
+    const text = tradeMode ? T.noteReversal : T.legendReversal;
+    legend.insertAdjacentHTML("beforeend", `<span class="item-legend-reversal">↩ ${esc(text)}</span>`);
   }
   if (!tradeMode || $("itemTradeBanner")) return;
   document.querySelector(".item-toolbar .delivery-switch")?.style.setProperty("display", "none");
@@ -292,7 +298,7 @@ async function openBuy(lot) {
       )}</li>
       <li>${esc(T.noteFinal)}</li>
       <li>${esc(T.noteRefund)}</li>
-      ${lot.own ? "" : `<li><b>${esc(T.noteReversal)}</b></li>`}
+      ${lot.own ? "" : `<li><b>${esc(reversalNote(lot))}</b></li>`}
     </ul>
     <div class="buy-gift">
       ${
@@ -408,7 +414,7 @@ async function confirmBuy(lot) {
       <div class="buy-actions">
         <a class="btn-gold" href="${esc(T.profileUrl)}?tab=purchases">${esc(T.myPurchases)}</a>
       </div>
-      <p class="card-hint">${esc(T.refundNote)}</p>`);
+      <p class="card-hint">${esc(afterBuyNote(lot))}</p>`);
     }
     return modal(`${lotSummary(lot)}
       <p class="buy-ok">✅ ${esc(
@@ -424,7 +430,7 @@ async function confirmBuy(lot) {
         <a class="btn-gold" href="https://steamcommunity.com/my/tradeoffers" target="_blank">${esc(T.openTrades)}</a>
         <a class="btn-outline" href="${esc(T.profileUrl)}?tab=purchases">${esc(T.myPurchases)}</a>
       </div>
-      <p class="card-hint">${esc(T.refundNote)}</p>`);
+      <p class="card-hint">${esc(afterBuyNote(lot))}</p>`);
   }
 
   const msg =
