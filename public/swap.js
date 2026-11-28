@@ -556,9 +556,86 @@ const swapSaleModal = document.getElementById("swapSaleModal")
 // Мінімальна сума одного продажу (config.sales.minTotalUsd на сервері).
 let SWAP_MIN_SALE = 10;
 
+// ---- Посилання на обмін прямо тут ----
+// Без нього бот не має куди надіслати трейд. Раніше кнопка "Здати" лише
+// писала дрібним "збережи посилання в кабінеті" — люди думали, що кнопка
+// не працює. Тепер поле одразу над кнопкою, поки посилання немає.
+const SWAP_LINK_T = {
+  uk: {
+    title: "Встав своє посилання на обмін Steam — туди бот надішле трейд:",
+    save: "Зберегти",
+    where: "Де його взяти?",
+    bad: "Це не посилання на обмін. Воно має виглядати так: https://steamcommunity.com/tradeoffer/new/?partner=…&token=…",
+    saved: "Посилання збережено — тепер можна здавати.",
+    first: "Спочатку встав посилання на обмін Steam — поле вище.",
+  },
+  ru: {
+    title: "Вставь свою ссылку на обмен Steam — туда бот пришлёт трейд:",
+    save: "Сохранить",
+    where: "Где её взять?",
+    bad: "Это не ссылка на обмен. Она должна выглядеть так: https://steamcommunity.com/tradeoffer/new/?partner=…&token=…",
+    saved: "Ссылка сохранена — теперь можно сдавать.",
+    first: "Сначала вставь ссылку на обмен Steam — поле выше.",
+  },
+  en: {
+    title: "Paste your Steam trade link — the bot sends the trade there:",
+    save: "Save",
+    where: "Where do I find it?",
+    bad: "That's not a trade link. It looks like https://steamcommunity.com/tradeoffer/new/?partner=…&token=…",
+    saved: "Link saved — you can trade in now.",
+    first: "Paste your Steam trade link in the field above first.",
+  },
+}[{ ru: "ru", en: "en" }[document.documentElement.lang] || "uk"];
+const SWAP_TRADE_URL_RE = /^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[\w-]+$/;
+
+const swapLinkBox = document.createElement("div");
+swapLinkBox.className = "swap-link-box";
+swapLinkBox.style.display = "none";
+swapLinkBox.innerHTML = `
+  <label class="swap-link-title" for="swapTradeUrlInput">${swapEscape(SWAP_LINK_T.title)}</label>
+  <div class="swap-link-row">
+    <input id="swapTradeUrlInput" class="payout-input" type="url" autocomplete="off" spellcheck="false"
+      placeholder="https://steamcommunity.com/tradeoffer/new/?partner=…" />
+    <button id="swapTradeUrlSave" class="btn-gold" type="button">${swapEscape(SWAP_LINK_T.save)}</button>
+  </div>
+  <a class="swap-link-where" href="https://steamcommunity.com/my/tradeoffers/privacy#trade_offer_access_url" target="_blank" rel="noopener">${swapEscape(SWAP_LINK_T.where)}</a>`;
+swapSellBtn?.before(swapLinkBox);
+const swapTradeUrlInput = swapLinkBox.querySelector("#swapTradeUrlInput");
+
+swapLinkBox.querySelector("#swapTradeUrlSave").addEventListener("click", async () => {
+  const tradeUrl = swapTradeUrlInput.value.trim();
+  if (!SWAP_TRADE_URL_RE.test(tradeUrl)) {
+    swapSellStatusEl.textContent = SWAP_LINK_T.bad;
+    swapSellStatusEl.classList.add("is-error");
+    swapTradeUrlInput.focus();
+    return;
+  }
+  let data;
+  try {
+    const res = await fetch("/api/account/trade-url", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tradeUrl }),
+    });
+    data = await res.json();
+  } catch {
+    data = { ok: false, error: SWAP_T.sellNetwork };
+  }
+  if (!data.ok) {
+    swapSellStatusEl.textContent = `${SWAP_T.sellFailedPrefix}${data.error || ""}`;
+    swapSellStatusEl.classList.add("is-error");
+    return;
+  }
+  swapCustomer = data.customer;
+  swapSellStatusEl.textContent = SWAP_LINK_T.saved;
+  swapSellStatusEl.classList.remove("is-error");
+  renderSellButton(pickedMineItems());
+});
+
 function renderSellButton(picked) {
   if (!swapSellBtn) return;
   swapSellBtn.style.display = swapCustomer ? "" : "none";
+  swapLinkBox.style.display = swapCustomer && !swapCustomer.tradeUrl ? "" : "none";
   const total = picked.reduce((sum, it) => sum + it.price, 0);
   const belowMin = picked.length > 0 && total + 0.001 < SWAP_MIN_SALE;
   swapSellBtn.disabled = !picked.length || belowMin;
@@ -584,12 +661,14 @@ swapSellBtn?.addEventListener("click", async () => {
   // Без посилання на обмін бот не має куди надіслати трейд. Зберігається
   // вона в кабінеті, там же і підказка, де її взяти.
   if (!swapCustomer?.tradeUrl) {
-    swapSellStatusEl.innerHTML = `${swapEscape(SWAP_T.sellNeedTradeUrl)} <a href="${swapEscape(
-      SWAP_T.accountUrl || "/account"
-    )}">${swapEscape(SWAP_T.sellNeedTradeUrlLink)}</a>`;
+    swapSellStatusEl.textContent = SWAP_LINK_T.first;
+    swapSellStatusEl.classList.add("is-error");
+    swapTradeUrlInput.focus();
+    swapLinkBox.scrollIntoView({ behavior: "smooth", block: "center" });
     return;
   }
 
+  swapSellStatusEl.classList.remove("is-error");
   swapSellBtn.disabled = true;
   swapSellStatusEl.textContent = SWAP_T.sellSending;
 

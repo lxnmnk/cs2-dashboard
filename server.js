@@ -676,8 +676,17 @@ function customerBalanceOf(steamId) {
 
 // Разом з профілем віддаємо баланс — цей роут смикає кожна сторінка сайту
 // для шапки, тож окремий запит за балансом був би зайвим.
+// Клієнт із файлу, а не з сесії: посилання на обмін, збережене з іншого
+// пристрою, у старій сесії (телефон) не з'являлось, і там продаж казав
+// "спочатку збережи посилання", хоча воно вже було.
+function freshCustomer(req) {
+  const saved = req.session.customer ? customers.findBySteamId(req.session.customer.steamId) : null;
+  if (saved) req.session.customer = saved;
+  return req.session.customer || null;
+}
+
 app.get("/api/account/me", (req, res) => {
-  const customer = req.session.customer || null;
+  const customer = freshCustomer(req);
   if (!customer) return res.json({ customer: null });
 
   // Поправки владельца поверх расчёта по журналу: частичные выплаты, бонусы,
@@ -737,7 +746,9 @@ function welcomePercentFor(steamId) {
   if (skinbuxSales.OWN_STEAM_IDS.has(id)) return 0;
   const sold = skinbuxSales
     .loadAll()
-    .some((s) => String(s.steamId) === id && !["cancelled", "reverted"].includes(s.status));
+    // Здача на trade-баланс (розділ Trade) не продаж: WELCOME там не діє,
+    // тож і не згоряє — лишається на першу справжню продаж.
+    .some((s) => String(s.steamId) === id && s.kind !== "trade" && !["cancelled", "reverted"].includes(s.status));
   return sold ? 0 : percent;
 }
 
@@ -766,6 +777,12 @@ function discountFor(req, { tradeMode = false, payoutMethod = null } = {}) {
   // використана — код наче й не введений, але кошик каже чому.
   const promoBlocked = campaignBlock(promo, req, { tradeMode, payoutMethod });
   if (promoBlocked) promo = null;
+  // Розділ Trade — без жодних кодів і бонусів: промокоди лише на продаж
+  // (рішення власника). Інакше партнерський код у 6% з'їдав би всю нашу
+  // знижку на обміні.
+  if (tradeMode) {
+    return { discount: base, promo: null, promoBlocked, baseDiscount: base, plainDiscount: base, reviewUsed: false, welcomeBonus: 0 };
+  }
   // Партнерський код і реферальний бонус не складаються: діє більший.
   // Бонус за відгук (reviews.js) — разовий, лише на продаж, не на обмін, і
   // додається зверху: це окрема нагорода, а не ще один код.
@@ -985,8 +1002,8 @@ app.post("/api/account/trade-url", (req, res) => {
 const PAYOUT_METHODS = new Set(["card", "crypto"]);
 
 async function sellCustomerItems(req, res, { tradeMode }) {
-  const customer = req.session.customer;
-  if (!customer) return res.status(401).json({ ok: false, error: "NOT_LOGGED_IN" });
+  if (!req.session.customer) return res.status(401).json({ ok: false, error: "NOT_LOGGED_IN" });
+  const customer = freshCustomer(req);
   if (!customer.tradeUrl) return res.status(400).json({ ok: false, error: "NO_TRADE_URL" });
 
   // Код із посилання міг лишитись у сесії з часів до входу — закріплюємо до
