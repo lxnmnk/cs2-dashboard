@@ -3819,3 +3819,8 @@ button[data-tip], a [data-tip] { cursor: pointer; }
   transition: opacity 0.12s ease;
 }
 .data-tip-bubble.is-on { opacity: 1; visibility: visible; }
+
+/* Ліміт на кількість однакових предметів (sell-offer-modal.js, acceptCaps). */
+.accept-cap { display: block; margin-top: 4px; font-size: 11px; line-height: 1.3; color: var(--muted); }
+.inventory-card.selectable.is-capped,
+.swap-card.is-capped { opacity: 0.5; cursor: not-allowed; }

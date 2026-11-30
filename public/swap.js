@@ -86,11 +86,18 @@ function restoreSwapOurs() {
   }
 }
 
+/** Понад ліміт однакових предметів (acceptLeft) вибраним не тримаємо. */
+function trimSwapMine() {
+  const keep = new Set(acceptCaps.trim(swapMine, swapPickedMine));
+  for (const id of [...swapPickedMine]) if (!keep.has(id)) swapPickedMine.delete(id);
+}
+
 function restoreSwapMine() {
   for (const assetId of loadSwapSaved().mine || []) {
     const it = swapMine.find((x) => x.assetId === assetId);
     if (it && it.tradable && it.sellAccept !== false && it.price != null) swapPickedMine.add(assetId);
   }
+  trimSwapMine();
   swapMineRestored = true;
 }
 
@@ -166,6 +173,7 @@ function renderMine() {
     return;
   }
 
+  const used = acceptCaps.used(swapMine, swapPickedMine);
   swapMineGrid.innerHTML = visible
     .map((it) => {
       const img = it.icon ? `<img src="${swapEscape(it.icon)}" alt="" />` : "";
@@ -177,6 +185,7 @@ function renderMine() {
       let reason = null;
       if (!it.tradable) reason = SWAP_T.tradeLocked;
       else if (it.sellAccept === false) reason = SWAP_T.notAccepted;
+      else if (it.acceptLeft === 0) reason = acceptCaps.label(it);
       else if (it.price == null) reason = SWAP_T.priceUnknown;
 
       if (reason) {
@@ -185,10 +194,11 @@ function renderMine() {
 
       const picked = swapPickedMine.has(it.assetId);
       return `
-        <div class="swap-card${picked ? " picked" : ""}" data-asset="${swapEscape(it.assetId)}">
+        <div class="swap-card${picked ? " picked" : acceptCaps.isFull(it, used) ? " is-capped" : ""}" data-asset="${swapEscape(it.assetId)}">
           ${picked ? '<span class="swap-card-pick">✓</span>' : ""}
           ${img}${name}
           <span class="swap-card-price">${swapMoney(it.price)}</span>
+          ${it.acceptLeft != null ? `<span class="accept-cap">${swapEscape(acceptCaps.label(it))}</span>` : ""}
         </div>`;
     })
     .join("");
@@ -196,8 +206,13 @@ function renderMine() {
   swapMineGrid.querySelectorAll("[data-asset]").forEach((card) => {
     card.addEventListener("click", () => {
       const id = card.getAttribute("data-asset");
+      const it = swapMine.find((x) => x.assetId === id);
       if (swapPickedMine.has(id)) swapPickedMine.delete(id);
-      else swapPickedMine.add(id);
+      else if (it && acceptCaps.isFull(it, acceptCaps.used(swapMine, swapPickedMine))) {
+        swapSellStatusEl.textContent = acceptCaps.fullText(it);
+        swapSellStatusEl.classList.add("is-error");
+        return;
+      } else swapPickedMine.add(id);
       renderMine();
       renderSummary();
     });
@@ -792,6 +807,18 @@ swapSellBtn?.addEventListener("click", async () => {
   if (data.error === "PRICE_CHANGED") {
     swapSellStatusEl.textContent = SWAP_T.sellPriceChanged;
     await loadMine({ refresh: true });
+    return;
+  }
+  // Однакових предметів більше, ніж зараз приймають: лишаємо вибраними
+  // стільки, скільки можна, і пишемо, скільки саме.
+  if (data.error === "OVERSTOCK" && data.items?.length) {
+    await loadMine({ refresh: true });
+    acceptCaps.apply(swapMine, data.items);
+    trimSwapMine();
+    renderMine();
+    renderSummary();
+    swapSellStatusEl.textContent = acceptCaps.overText(data.items);
+    swapSellStatusEl.classList.add("is-error");
     return;
   }
   if (data.error === "MIN_SALE") {

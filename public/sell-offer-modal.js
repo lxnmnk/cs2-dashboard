@@ -171,3 +171,77 @@
     };
   };
 })();
+
+// ---- Ліміт на кількість однакових предметів (OVERSTOCK) ----
+// Skinbux приймає обмежену кількість кожного предмета (кейсів, графіті). Сервер
+// дає acceptLeft — скільки таких ще візьмуть (null — без обмеження). Спільне
+// для кабінету й Trade: скільки вибрано, чи є місце, що прибрати з вибору.
+const ACCEPT_CAP_T = {
+  uk: {
+    left: "Приймаємо зараз: {n} шт.",
+    none: "Зараз не приймаємо",
+    full: "Більше ніж {n} шт. цього предмета зараз не приймаємо.",
+    over: "Зараз можемо прийняти лише: {list}. Зайве прибрали з вибору — перевір суму й натисни ще раз.",
+    pcs: "шт",
+  },
+  ru: {
+    left: "Принимаем сейчас: {n} шт.",
+    none: "Сейчас не принимаем",
+    full: "Больше {n} шт. этого предмета сейчас не принимаем.",
+    over: "Сейчас можем принять только: {list}. Лишнее убрали из выбранного — проверь сумму и нажми ещё раз.",
+    pcs: "шт",
+  },
+  en: {
+    left: "Accepting now: {n}",
+    none: "Not accepted right now",
+    full: "We can't take more than {n} of this item right now.",
+    over: "Right now we can only take: {list}. We removed the extra ones — check the total and press again.",
+    pcs: "pcs",
+  },
+}[{ ru: "ru", en: "en" }[document.documentElement.lang] || "uk"];
+
+const acceptCaps = {
+  key: (it) => `${it.marketHashName}|${it.phase || ""}`,
+
+  /** Скільки вже вибрано по кожному предмету з лімітом: Map ключ -> кількість. */
+  used(items, pickedIds) {
+    const picked = new Set(pickedIds);
+    const out = new Map();
+    for (const it of items) {
+      if (it.acceptLeft != null && picked.has(it.assetId)) out.set(this.key(it), (out.get(this.key(it)) || 0) + 1);
+    }
+    return out;
+  },
+
+  /** Чи вибрано вже стільки, скільки приймають. */
+  isFull(it, used) {
+    return it.acceptLeft != null && (used.get(this.key(it)) || 0) >= it.acceptLeft;
+  },
+
+  /** Вибрані assetId без зайвих понад ліміт — лишаємо ті, що вибрали раніше. */
+  trim(items, pickedIds) {
+    const byId = new Map(items.map((it) => [it.assetId, it]));
+    const used = new Map();
+    return [...pickedIds].filter((id) => {
+      const it = byId.get(id);
+      if (!it || it.acceptLeft == null) return true;
+      const n = used.get(this.key(it)) || 0;
+      if (n >= it.acceptLeft) return false;
+      used.set(this.key(it), n + 1);
+      return true;
+    });
+  },
+
+  /** Ліміти з відповіді сервера OVERSTOCK — вони свіжіші за інвентар. */
+  apply(items, over) {
+    const caps = new Map((over || []).map((g) => [this.key({ marketHashName: g.name, phase: g.phase }), g.accepted]));
+    for (const it of items) if (caps.has(this.key(it))) it.acceptLeft = caps.get(this.key(it));
+  },
+
+  label: (it) => (it.acceptLeft == null ? "" : it.acceptLeft ? ACCEPT_CAP_T.left.replace("{n}", it.acceptLeft) : ACCEPT_CAP_T.none),
+  fullText: (it) => (it.acceptLeft ? ACCEPT_CAP_T.full.replace("{n}", it.acceptLeft) : ACCEPT_CAP_T.none),
+  overText: (over) =>
+    ACCEPT_CAP_T.over.replace("{list}", () =>
+      (over || []).map((g) => `${g.name}${g.phase ? ` (${g.phase})` : ""} — ${g.accepted} ${ACCEPT_CAP_T.pcs}`).join(", ")
+    ),
+};

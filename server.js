@@ -785,8 +785,10 @@ function discountFor(req, { tradeMode = false, payoutMethod = null } = {}) {
     return { discount: base, promo: null, promoBlocked, baseDiscount: base, plainDiscount: base, reviewUsed: false, welcomeBonus: 0 };
   }
   // Партнерський код і реферальний бонус не складаються: діє більший.
-  // Бонус за відгук (reviews.js) — разовий, лише на продаж, не на обмін, і
-  // додається зверху: це окрема нагорода, а не ще один код.
+  // Бонус за відгук (reviews.js) — разовий, лише на продаж, не на обмін. З
+  // кодами не складається: разом вони з'їдали майже всю нашу знижку (код 4% +
+  // відгук 1.5% лишали 0.5%). Діє більший; якщо більший код — бонус за відгук
+  // не витрачається і чекає продажу, де він більший.
   const steamId = req.session?.customer?.steamId;
   const reviewBonus = !tradeMode && steamId ? reviews.availableBonus(steamId)?.percent || 0 : 0;
   // WELCOME — теж код: лише на продаж і теж не складається, діє більший.
@@ -799,17 +801,17 @@ function discountFor(req, { tradeMode = false, payoutMethod = null } = {}) {
   // Без ділення на 100 код з'їдав би всю знижку одразу: клієнт отримував би
   // повну ціну Skinbux, а ми — нуль.
   const discountWith = (bonus) => Math.max(0, base - bonus / 100);
-  // Бонус за відгук витрачається, лише якщо щось додав: коли знижка вже нуль
-  // (акція), він лишається на наступний продаж.
-  const reviewUsed = reviewBonus > 0 && discountWith(codeBonus) > 0;
+  // Бонус за відгук витрачається, лише якщо справді підняв ціну.
+  const reviewUsed = reviewBonus > codeBonus && discountWith(codeBonus) > 0;
+  const review = reviewBonus ? { percent: reviewBonus, applied: reviewUsed, codeBonus } : null;
   // Скільки було б без акції — кошик показує "було → стало".
   const baseDiscount = promo?.campaign
-    ? discountWith(plainBonus + reviewBonus)
-    : discountWith(codeBonus + reviewBonus);
-  const bonusPercent = codeBonus + reviewBonus;
+    ? discountWith(Math.max(plainBonus, reviewBonus))
+    : discountWith(Math.max(codeBonus, reviewBonus));
+  const bonusPercent = Math.max(codeBonus, reviewBonus);
   // plainDiscount — зовсім без кодів і бонусів: від неї картка рахує "+$X".
   if (!bonusPercent) return { discount: base, promo: null, promoBlocked, baseDiscount: base, plainDiscount: base, reviewUsed: false, welcomeBonus: 0 };
-  return { discount: discountWith(bonusPercent), promo, promoBlocked, baseDiscount, plainDiscount: base, reviewUsed, welcomeBonus: welcomeUsed ? welcomeBonus : 0 };
+  return { discount: discountWith(bonusPercent), promo, promoBlocked, baseDiscount, plainDiscount: base, reviewUsed, review, welcomeBonus: welcomeUsed && !reviewUsed ? welcomeBonus : 0 };
 }
 
 /**
@@ -869,6 +871,29 @@ function quoteForItem(it, opts) {
   return { row, quote: sellQuoteFor(priceKey, liveRow, opts) };
 }
 
+// Ліміт Skinbux на кількість однакових предметів (код OVERSTOCK): ключ, за
+// яким його рахуємо, — назва разом із фазою.
+const acceptKeyOf = (it) => `${it.marketHashName}|${it.phase || ""}`;
+
+/** Яких предметів у списку більше, ніж Skinbux зараз прийме: [{ name, phase, offered, accepted }]. */
+function overstockedItems(picked) {
+  const groups = new Map();
+  for (const it of picked) {
+    const g = groups.get(acceptKeyOf(it)) || { name: it.marketHashName, phase: it.phase || null, offered: 0, accepted: it.acceptLeft ?? null };
+    g.offered++;
+    groups.set(acceptKeyOf(it), g);
+  }
+  return [...groups.values()].filter((g) => g.accepted != null && g.offered > g.accepted);
+}
+
+/** Те саме з відповіді Skinbux на requestSell: details.items[] = { name, phase, offeredCount, acceptedCount }. */
+function overstockFromError(err) {
+  if (err.message !== "OVERSTOCK" || !Array.isArray(err.details?.items)) return null;
+  return err.details.items
+    .filter((d) => d?.name && Number.isFinite(d.acceptedCount))
+    .map((d) => ({ name: d.name, phase: d.phase || null, offered: d.offeredCount ?? null, accepted: Math.max(0, d.acceptedCount) }));
+}
+
 // Инвентарь клиента: основной источник — Skinbux, запасной — публичный
 // инвентарь Steam. Steam отдаёт не все предметы (проверено: 61 из заявленных
 // им же 71, причём среди пропавших были ножи, которые Skinbux спокойно
@@ -916,6 +941,11 @@ app.get("/api/account/inventory", async (req, res) => {
     // граффити), выкидываем — продать их нельзя в любом случае. А вот вещи во
     // временном трейд-бане показываем: раньше они пропадали молча, и клиент
     // решал, что сайт вообще не видит его инвентар.
+    // Ліміт показуємо лише там, де в клієнта однакових предметів більше,
+    // ніж Skinbux зараз візьме, — решті він не заважає.
+    const overstocked = new Set(
+      overstockedItems(rawItems.filter((it) => it.tradable && it.sellAccept !== false)).map((g) => acceptKeyOf({ marketHashName: g.name, phase: g.phase }))
+    );
     const items = rawItems
       .filter((it) => it.tradable || it.tradableAfter)
       .map((it) => {
@@ -940,6 +970,8 @@ app.get("/api/account/inventory", async (req, res) => {
           // Показываем его, но помечаем: раньше клиент узнавал об этом только
           // при попытке продать.
           sellAccept: it.sellAccept !== false,
+          // Скільки таких предметів зараз можна продати разом (null — усі).
+          acceptLeft: overstocked.has(acceptKeyOf(it)) ? it.acceptLeft : null,
           phase: it.phase ?? null,
           float: it.float ?? null,
           price: quote.ok ? quote.price : null,
@@ -958,6 +990,8 @@ app.get("/api/account/inventory", async (req, res) => {
       campaign: campaignInfo(promoCodes.find(req.session?.promo), req),
       campaignApplied: !!disc.promo?.campaign,
       campaignBlocked: disc.promoBlocked,
+      // Бонус за відгук: чи він у цих цінах, чи його перебив більший код.
+      review: disc.review || null,
     });
   } catch (err) {
     if (err.message === "STEAM_RATE_LIMITED") {
@@ -1043,6 +1077,15 @@ async function sellCustomerItems(req, res, { tradeMode }) {
     // Для продажу — завжди свіжий інвентар, повз хвилинний кеш: у ньому
     // ціна Skinbux, а вона встигає змінитись, і тоді INVALID_PRICE.
     const { items: rawItems } = await loadClientInventory(customer.steamId, { force: true });
+    // Більше, ніж Skinbux зараз прийме, — одразу кажемо скільки можна, а не
+    // чекаємо його відмови на весь продаж.
+    const pickedIds = new Set(assetIds);
+    const over = overstockedItems(rawItems.filter((r) => pickedIds.has(r.assetId) && r.tradable && r.sellAccept !== false));
+    if (over.length) {
+      console.warn(`[${tradeMode ? "trade-sell" : "account-sell"}] Перевищено ліміт Skinbux:`, over.map((g) => `${g.name} ${g.offered} > ${g.accepted}`).join("; "));
+      return res.status(400).json({ ok: false, error: "OVERSTOCK", items: over });
+    }
+
     const items = [];
     for (const assetId of assetIds) {
       const it = rawItems.find((r) => r.assetId === assetId);
@@ -1169,7 +1212,10 @@ async function sellCustomerItems(req, res, { tradeMode }) {
     res.json({ ok: true, totalPrice, referralTopUp, ...result });
   } catch (err) {
     console.error(`[${tradeMode ? "trade-sell" : "account-sell"}] Ошибка:`, err.message);
-    res.status(400).json({ ok: false, error: err.message });
+    // Ліміт змінився між нашою перевіркою і продажем — Skinbux сам називає,
+    // скільки візьме.
+    const over = overstockFromError(err);
+    res.status(400).json({ ok: false, error: err.message, ...(over?.length ? { items: over } : {}) });
   } finally {
     if (welcomeLock) welcomeInFlight.delete(welcomeLock);
   }

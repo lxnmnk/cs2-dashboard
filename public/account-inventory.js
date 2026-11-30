@@ -55,7 +55,10 @@ const cartItemsCount = document.getElementById("cartItemsCount");
 const promoInput = document.getElementById("promoInput");
 const promoStatus = document.getElementById("promoStatus");
 
+let shownPromo = null;
+
 async function showPromo(promo) {
+  shownPromo = promo;
   if (!promo) {
     promoStatus.textContent = "";
     // WELCOME підставляє сайт, а не людина: після першого продажу прибираємо.
@@ -71,6 +74,10 @@ async function showPromo(promo) {
   promoStatus.textContent = (CFG.promoApplied || "")
     .replace("{code}", promo.code.toUpperCase())
     .replace("{n}", promo.bonusPercent);
+  // Бонус за відгук більший за код: ціни вже з ним, а не з кодом.
+  if (reviewState?.applied && !promo.campaign && promo.bonusPercent < reviewState.percent) {
+    promoStatus.textContent = REF_TEXT.reviewOverCode.replace("{code}", promo.code.toUpperCase()).replace("{n}", reviewState.percent);
+  }
   promoStatus.classList.remove("field-error");
 }
 
@@ -111,7 +118,9 @@ const REF_TEXT = {
     cartBonus: "Бонус за промокод",
     WELCOME_USED: "WELCOME діє лише на перший продаж",
     reviewBonus: "🎁 Бонус за відгук: +{n}% — уже в цінах цього продажу",
-    reviewInvite: "🎁 Залиш відгук про угоду #{id} у профілі — і отримай +{n}% до цього продажу",
+    reviewKept: "🎁 Бонус за відгук +{n}% з кодом не складається: діє більший, +{m}%. Бонус лишається на продаж, де він більший за код",
+    reviewOverCode: "Код {code} прийнято, але діє більший бонус — за відгук, +{n}%",
+    reviewInvite: "🎁 Залиш відгук про угоду #{id} у профілі — і отримай +{n}% до одного продажу (з промокодом не складається)",
     add: "Додати реферальні {amount} до цієї виплати",
     REFERRAL_NOT_NEW: "Цей код — тільки для нових клієнтів, а ти вже продавав у нас",
     REFERRAL_OWN: "Це твій власний код — його дають друзям, собі застосувати не можна",
@@ -127,7 +136,9 @@ const REF_TEXT = {
     cartBonus: "Бонус по промокоду",
     WELCOME_USED: "WELCOME действует только на первую продажу",
     reviewBonus: "🎁 Бонус за отзыв: +{n}% — уже в ценах этой продажи",
-    reviewInvite: "🎁 Оставь отзыв о сделке #{id} в профиле — и получи +{n}% к этой продаже",
+    reviewKept: "🎁 Бонус за отзыв +{n}% с кодом не складывается: действует больший, +{m}%. Бонус остаётся на продажу, где он больше кода",
+    reviewOverCode: "Код {code} принят, но действует больший бонус — за отзыв, +{n}%",
+    reviewInvite: "🎁 Оставь отзыв о сделке #{id} в профиле — и получи +{n}% к одной продаже (с промокодом не складывается)",
     add: "Добавить реферальные {amount} к этой выплате",
     REFERRAL_NOT_NEW: "Этот код — только для новых клиентов, а ты уже продавал у нас",
     REFERRAL_OWN: "Это твой собственный код — его дают друзьям, себе применить нельзя",
@@ -143,7 +154,9 @@ const REF_TEXT = {
     cartBonus: "Promo code bonus",
     WELCOME_USED: "WELCOME only works on your first sale",
     reviewBonus: "🎁 Review bonus: +{n}% — already in this sale's prices",
-    reviewInvite: "🎁 Review deal #{id} in your profile and get +{n}% on this sale",
+    reviewKept: "🎁 The +{n}% review bonus doesn't stack with a code: the bigger one applies, +{m}%. Your bonus stays for a sale where it beats the code",
+    reviewOverCode: "Code {code} accepted, but the bigger bonus applies — the +{n}% for your review",
+    reviewInvite: "🎁 Review deal #{id} in your profile and get +{n}% on one sale (doesn't stack with promo codes)",
     add: "Add your referral {amount} to this payout",
     REFERRAL_NOT_NEW: "This code is for new clients only — you've already sold with us",
     REFERRAL_OWN: "That's your own code — it's for your friends, you can't apply it yourself",
@@ -196,6 +209,21 @@ campaignLine.className = "cart-campaign";
 campaignLine.style.display = "none";
 reviewLine.after(campaignLine);
 
+// Бонус за відгук у цінах інвентарю: { percent, applied, codeBonus } або null.
+var reviewState = null;
+let reviewInviteHtml = "";
+
+function renderReviewLine() {
+  if (reviewState?.applied) {
+    reviewLine.textContent = REF_TEXT.reviewBonus.replace("{n}", reviewState.percent);
+  } else if (reviewState && reviewState.codeBonus > 0) {
+    reviewLine.textContent = REF_TEXT.reviewKept.replace("{n}", reviewState.percent).replace("{m}", reviewState.codeBonus);
+  } else {
+    reviewLine.innerHTML = reviewInviteHtml;
+  }
+  reviewLine.style.display = reviewLine.textContent ? "" : "none";
+}
+
 function renderCampaignLine(total, baseTotal) {
   const c = campaignState;
   if (!c?.campaign) {
@@ -221,17 +249,16 @@ function refreshPromoLine() {
   return fetch("/api/account/promo")
     .then((r) => r.json())
     .then((d) => {
-      reviewLine.style.display = "none";
-      if (d.reviewBonus) {
-        reviewLine.textContent = REF_TEXT.reviewBonus.replace("{n}", d.reviewBonus);
-        reviewLine.style.display = "";
-      } else if (d.reviewInvite) {
+      // Бонус щойно витрачено продажем — ціни в інвентарі ще зі старим станом.
+      if (!d.reviewBonus) reviewState = null;
+      reviewInviteHtml = "";
+      if (d.reviewInvite) {
         const profileUrl = { ru: "/ru/profile", en: "/en/profile" }[document.documentElement.lang] || "/profile";
-        reviewLine.innerHTML = `<a href="${profileUrl}">${escapeHtml(
+        reviewInviteHtml = `<a href="${profileUrl}">${escapeHtml(
           REF_TEXT.reviewInvite.replace("{id}", d.reviewInvite.saleId).replace("{n}", d.reviewBonusPercent)
         )}</a>`;
-        reviewLine.style.display = "";
       }
+      renderReviewLine();
       if (d.promo) return showPromo(d.promo);
       if (d.rejected) {
         promoInput.value = d.rejected.code.toUpperCase();
@@ -547,7 +574,14 @@ function restoreCart() {
       cart.push(cartEntry(item));
     }
   }
+  trimCart();
   cartRestored = true;
+}
+
+/** Понад ліміт однакових предметів (acceptLeft) у кошику не тримаємо. */
+function trimCart() {
+  const keep = new Set(acceptCaps.trim(inventoryItems, cart.map((c) => c.assetId)));
+  cart = cart.filter((c) => keep.has(c.assetId));
 }
 
 cartClearBtn?.addEventListener("click", () => {
@@ -594,6 +628,17 @@ sellAutoBtn?.addEventListener("click", async () => {
   if (data.error === "PRICE_CHANGED") {
     await repriceCart();
     sellStatusEl.textContent = CFG.priceChanged;
+    return;
+  }
+  // Однакових предметів більше, ніж зараз приймають: лишаємо в кошику
+  // стільки, скільки можна, і пишемо, скільки саме.
+  if (data.error === "OVERSTOCK" && data.items?.length) {
+    await repriceCart();
+    acceptCaps.apply(inventoryItems, data.items);
+    trimCart();
+    renderInventoryList();
+    renderCart();
+    sellStatusEl.textContent = acceptCaps.overText(data.items);
     return;
   }
   if (data.error === "MIN_SALE") {
@@ -776,6 +821,11 @@ async function loadInventory({ refresh = false } = {}) {
   inventoryRetries = 0;
   inventoryItems = data.items;
   campaignState = data.campaign ? { campaign: data.campaign, applied: !!data.campaignApplied, blocked: data.campaignBlocked } : null;
+  reviewState = data.review || null;
+  renderReviewLine();
+  // Рядок коду залежить від бонусу за відгук; поле, в якому людина вже
+  // пише інший код, не чіпаємо.
+  if (shownPromo && promoInput.value === shownPromo.code.toUpperCase()) showPromo(shownPromo);
   // Привиди зникають разом із першим справжнім рендером нижче.
 
   if (!cartRestored) {
@@ -797,6 +847,7 @@ function syncCartPrices() {
       return fresh && fresh.price != null ? cartEntry(fresh) : null;
     })
     .filter(Boolean);
+  trimCart();
 }
 
 // ---- Картка предмета ----
@@ -843,6 +894,7 @@ function renderInventoryList() {
     return;
   }
 
+  const used = acceptCaps.used(inventoryItems, cart.map((c) => c.assetId));
   inventoryListEl.innerHTML = visible
     .map((it) => {
       const img = it.icon ? `<img class="inventory-card-img" src="${escapeHtml(it.icon)}" alt="" />` : "";
@@ -874,6 +926,17 @@ function renderInventoryList() {
           </div>`;
       }
 
+      // Ліміт на цей предмет уже вибрано повністю — поки не приймаємо.
+      if (it.acceptLeft === 0) {
+        return `
+          <div class="inventory-card">
+            ${topHtml}
+            ${img}
+            <div class="inventory-card-name">${nameHtml}</div>
+            <span class="inventory-card-na">${escapeHtml(acceptCaps.label(it))}</span>
+          </div>`;
+      }
+
       if (it.price == null) {
         return `
           <div class="inventory-card">
@@ -888,13 +951,14 @@ function renderInventoryList() {
       // зайвим кліком, а при продажу десятка предметів — десятьма.
       const added = cart.some((c) => c.assetId === it.assetId);
       return `
-        <div class="inventory-card selectable${added ? " selected" : ""}" data-asset="${escapeHtml(it.assetId)}" role="button" tabindex="0">
+        <div class="inventory-card selectable${added ? " selected" : acceptCaps.isFull(it, used) ? " is-capped" : ""}" data-asset="${escapeHtml(it.assetId)}" role="button" tabindex="0">
           ${added ? `<span class="inventory-card-check">✓</span>` : ""}
           ${topHtml}
           ${img}
           <div class="inventory-card-name">${nameHtml}</div>
           <span class="inventory-card-price">${wasPrice(it)}${price(it.price)}</span>
           ${bonusExtra(it)}
+          ${it.acceptLeft != null ? `<span class="accept-cap">${escapeHtml(acceptCaps.label(it))}</span>` : ""}
         </div>`;
     })
     .join("");
@@ -942,13 +1006,17 @@ if (sortEl) {
 
 /** Предмет можна покласти в кошик: не в трейд-бані, приймається, з ціною. */
 function isSellable(it) {
-  return it.tradable && it.sellAccept !== false && it.price != null;
+  return it.tradable && it.sellAccept !== false && it.price != null && it.acceptLeft !== 0;
 }
 
 function renderSelectionControls(visible) {
   if (!selectAllBtn) return;
   const sellable = visible.filter(isSellable);
-  const allPicked = sellable.length > 0 && sellable.every((it) => cart.some((c) => c.assetId === it.assetId));
+  // Те, що понад ліміт, вибрати не можна — воно не заважає вважати вибраним усе.
+  const used = acceptCaps.used(inventoryItems, cart.map((c) => c.assetId));
+  const allPicked =
+    sellable.some((it) => cart.some((c) => c.assetId === it.assetId)) &&
+    sellable.every((it) => cart.some((c) => c.assetId === it.assetId) || acceptCaps.isFull(it, used));
 
   selectAllBtn.textContent = allPicked ? CFG.clearSelectionLabel : CFG.selectAllLabel;
   selectAllBtn.disabled = !sellable.length;
@@ -964,6 +1032,7 @@ function renderSelectionControls(visible) {
           cart.push(cartEntry(it));
         }
       }
+      trimCart();
     }
     renderInventoryList();
     renderCart();
@@ -986,6 +1055,10 @@ function addItem(assetId) {
   const item = inventoryItems.find((it) => it.assetId === assetId);
   if (!item || item.price == null) return;
   if (cart.some((c) => c.assetId === assetId)) return;
+  if (acceptCaps.isFull(item, acceptCaps.used(inventoryItems, cart.map((c) => c.assetId)))) {
+    sellStatusEl.textContent = acceptCaps.fullText(item);
+    return;
+  }
 
   cart.push(cartEntry(item));
   renderInventoryList();

@@ -28,6 +28,14 @@ function remember(steamId, items) {
   inventoryCache.set(steamId, { items, at: Date.now() });
 }
 
+// Скільки ще штук цього предмета Skinbux готовий взяти (overstock: limit −
+// count по назві). null — ліміту немає або його не прислали.
+function acceptLeftOf(overstock) {
+  const limit = overstock?.limit;
+  const count = overstock?.count;
+  return Number.isFinite(limit) && Number.isFinite(count) ? Math.max(0, limit - count) : null;
+}
+
 function normalizeItem(raw) {
   return {
     assetId: String(raw.assetid),
@@ -36,6 +44,7 @@ function normalizeItem(raw) {
     tradableAfter: null, // Skinbux не присылает дату разблокировки
     phase: raw.phase || null,
     sellAccept: raw.sellAccept === true,
+    acceptLeft: acceptLeftOf(raw.overstock),
     // price — в центах и только у тех, что принимают. Это их собственная
     // оценка ИМЕННО этого предмета (с учётом фазы), поэтому при продаже она
     // точнее, чем усреднённый bid из общего прайс-листа.
