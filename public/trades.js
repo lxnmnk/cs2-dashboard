@@ -1889,7 +1889,7 @@ function ymdToLocalDate(ymd, endOfDay) {
 
 function renderProfitPeriodCards() {
   const container = document.getElementById("profitByPeriodCards");
-  let inPeriod, days;
+  let inPeriod, days, spentFrom, spentTo;
 
   if (profitMode === "custom") {
     const fromRaw = document.getElementById("profitFromDate").value;
@@ -1904,17 +1904,25 @@ function renderProfitPeriodCards() {
       const t = new Date(r.sellDate).getTime();
       return t >= from.getTime() && t <= to.getTime();
     });
+    spentFrom = from;
+    spentTo = to;
     days = Math.max(1, Math.round((to.getTime() - from.getTime()) / (24 * 60 * 60 * 1000)));
   } else {
     const cutoff = Date.now() - selectedProfitDays * 24 * 60 * 60 * 1000;
     inPeriod = lastSoldForProfit.filter((r) => new Date(r.sellDate).getTime() >= cutoff);
     days = selectedProfitDays;
+    // У трат только день, без времени: берём день начала окна целиком.
+    spentFrom = new Date(cutoff);
+    spentFrom.setHours(0, 0, 0, 0);
+    spentTo = ymdToLocalDate(localYmd(), true);
   }
+  const spent = expensesBetween(spentFrom, spentTo);
 
   const profit = inPeriod.filter((r) => r.profitUsd >= 0).reduce((sum, r) => sum + r.profitUsd, 0);
   const loss = inPeriod.filter((r) => r.profitUsd < 0).reduce((sum, r) => sum + -r.profitUsd, 0);
   const net = round2(profit - loss);
   const dailyAvg = round2(net / days);
+  const afterSpent = round2(net - spent);
   const netCls = net >= 0 ? "profit-positive" : "profit-negative";
   const dailyCls = dailyAvg >= 0 ? "profit-positive" : "profit-negative";
 
@@ -1930,6 +1938,17 @@ function renderProfitPeriodCards() {
     <div class="summary-card">
       <div class="label">Net Profit</div>
       <div class="value ${netCls}">${net >= 0 ? "+" : ""}${fmtMoney(net)}</div>
+    </div>
+    <div class="summary-card" title="Business expenses with a date in this period">
+      <div class="label">Expenses</div>
+      <div class="value${spent > 0 ? " profit-negative" : ""}">${lastExpenses ? fmtMoney(spent) : "—"}</div>
+    </div>
+    <div class="summary-card" title="Net Profit minus business expenses">
+      <div class="label">After Expenses</div>
+      <div class="value ${afterSpent >= 0 ? "profit-positive" : "profit-negative"}">${
+        lastExpenses ? `${afterSpent >= 0 ? "+" : ""}${fmtMoney(afterSpent)}` : "—"
+      }</div>
+      <div class="balance-extra">${lastExpenses ? `${fmtMoney(round2(afterSpent / days))} a day` : ""}</div>
     </div>
     <div class="summary-card">
       <div class="label">Daily Avg</div>
@@ -2110,6 +2129,153 @@ document.getElementById("debtAddBtn")?.addEventListener("click", async () => {
   if (!ok) return;
   document.getElementById("debtAmountInput").value = "";
   document.getElementById("debtNoteInput").value = "";
+});
+
+// ---- Траты на бизнес ----
+// API, сервер, реклама. Дата — день без времени ("2026-11-30"). null — список
+// ещё не загрузился: тогда в Profit прочерк, а не "$0 трат".
+let lastExpenses = null;
+const EXPENSE_CATEGORIES = ["API", "Server", "Ads", "Website", "Software", "Fees", "Other"];
+
+function localYmd(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function sumExpenses(list) {
+  return round2(list.reduce((sum, e) => sum + e.amount, 0));
+}
+
+function expensesBetween(from, to) {
+  return sumExpenses(
+    (lastExpenses || []).filter((e) => {
+      const d = ymdToLocalDate(e.date, false);
+      return d >= from && d <= to;
+    })
+  );
+}
+
+async function loadExpenses() {
+  try {
+    const data = await (await fetch("/api/expenses")).json();
+    if (!data.ok) throw new Error(data.error || "unknown error");
+    lastExpenses = data.expenses;
+  } catch (err) {
+    errorBox.style.display = "block";
+    errorBox.textContent = `Could not load expenses: ${err.message}`;
+    return;
+  }
+  renderExpenses();
+  renderProfitPeriodCards();
+}
+
+function expenseCategoryLines(list) {
+  const byCat = new Map();
+  for (const e of list) byCat.set(e.category, round2((byCat.get(e.category) || 0) + e.amount));
+  return [...byCat]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, sum]) => `<div class="balance-extra">${escapeHtml(name)}: ${fmtMoney(sum)}</div>`)
+    .join("");
+}
+
+function renderExpenses() {
+  const body = document.getElementById("expensesBody");
+  const now = new Date();
+  const thisMonth = localYmd(now).slice(0, 7);
+  const prevMonth = localYmd(new Date(now.getFullYear(), now.getMonth() - 1, 1)).slice(0, 7);
+  const cards = [
+    ["This month", lastExpenses.filter((e) => e.date.startsWith(thisMonth))],
+    ["Last month", lastExpenses.filter((e) => e.date.startsWith(prevMonth))],
+    ["All time", lastExpenses],
+  ];
+  document.getElementById("expensesCards").innerHTML = cards
+    .map(
+      ([label, list]) => `<div class="summary-card">
+        <div class="label">${label}</div>
+        <div class="value">${fmtMoney(sumExpenses(list))}</div>
+        ${expenseCategoryLines(list)}
+      </div>`
+    )
+    .join("");
+
+  // Подсказка в поле: обычные категории плюс те, что уже вписывал сам.
+  const names = [...new Set([...EXPENSE_CATEGORIES, ...lastExpenses.map((e) => e.category)])];
+  document.getElementById("expenseCategoryList").innerHTML = names.map((n) => `<option value="${escapeHtml(n)}"></option>`).join("");
+
+  if (!lastExpenses.length) {
+    body.innerHTML = '<tr><td colspan="5" class="empty-state">No expenses written down yet</td></tr>';
+    return;
+  }
+  body.innerHTML = lastExpenses
+    .map(
+      (e) => `<tr>
+        <td>${ymdToLocalDate(e.date, false).toLocaleDateString("en-US", { day: "2-digit", month: "2-digit", year: "numeric" })}</td>
+        <td>${escapeHtml(e.category)}</td>
+        <td>${fmtMoney(e.amount)}</td>
+        <td>${escapeHtml(e.note || "")}</td>
+        <td>
+          <button class="btn-small btn-secondary" data-action="expense-repeat" data-id="${escapeHtml(e.id)}" title="Fill the form with this expense and today's date — for monthly payments">Repeat</button>
+          <button class="btn-small btn-danger" data-action="expense-delete" data-id="${escapeHtml(e.id)}">Delete</button>
+        </td>
+      </tr>`
+    )
+    .join("");
+}
+
+async function expenseRequest(url, options) {
+  let data;
+  try {
+    data = await (await fetch(url, options)).json();
+  } catch (err) {
+    data = { ok: false, error: err.message };
+  }
+  if (!data.ok) {
+    errorBox.style.display = "block";
+    errorBox.textContent = `Could not save: ${data.error}`;
+    return false;
+  }
+  errorBox.style.display = "none";
+  await loadExpenses();
+  return true;
+}
+
+document.getElementById("expenseDateInput").value = localYmd();
+
+document.getElementById("expensesBody").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("button[data-action]");
+  const expense = btn && lastExpenses.find((e) => e.id === btn.dataset.id);
+  if (!expense) return;
+  if (btn.dataset.action === "expense-delete") {
+    if (!confirm(`Delete ${expense.category} $${expense.amount.toFixed(2)}?`)) return;
+    await expenseRequest(`/api/expenses/${expense.id}`, { method: "DELETE" });
+    return;
+  }
+  // Повтор не записываем сразу: сумма за месяц могла измениться.
+  document.getElementById("expenseCategoryInput").value = expense.category;
+  document.getElementById("expenseAmountInput").value = expense.amount;
+  document.getElementById("expenseNoteInput").value = expense.note || "";
+  document.getElementById("expenseDateInput").value = localYmd();
+  document.getElementById("expenseAmountInput").focus();
+});
+
+document.getElementById("expenseAddBtn").addEventListener("click", async (ev) => {
+  const btn = ev.currentTarget;
+  const category = document.getElementById("expenseCategoryInput").value.trim();
+  const amount = parseFloat(document.getElementById("expenseAmountInput").value);
+  const date = document.getElementById("expenseDateInput").value;
+  if (!category) return alert("Type what category it is: API, Server, Ads…");
+  if (!(amount > 0)) return alert("Enter the amount");
+  if (!date) return alert("Pick the date");
+
+  btn.disabled = true; // двойной клик не должен записать трату дважды
+  const ok = await expenseRequest("/api/expenses", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ category, amount, date, note: document.getElementById("expenseNoteInput").value.trim() }),
+  });
+  btn.disabled = false;
+  if (!ok) return;
+  document.getElementById("expenseAmountInput").value = "";
+  document.getElementById("expenseNoteInput").value = "";
 });
 
 function balanceEditBtn(source, field, current) {
@@ -2625,6 +2791,7 @@ async function dropOverride(marketHashName) {
 document.getElementById("buyDateInput").value = nowForDatetimeLocal();
 loadTrades();
 loadDebts();
+loadExpenses();
 setInterval(loadTrades, 60 * 1000);
 
 // Ручные цены и продажи клиентов — только у владельца сайта; у друзей эти

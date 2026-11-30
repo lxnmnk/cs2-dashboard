@@ -202,6 +202,39 @@
     </div>
   </div>
 
+  <!-- Траты на бизнес (expenses.js): вычитаются из прибыли в блоке Profit,
+       в капитал отдельно не идут — там их уже учёл остаток банка. -->
+  <div class="section-title" id="expensesTitle">Business expenses <span class="section-hint">API, server, ads — subtracted from profit in the Profit block above</span></div>
+  <div id="expensesSection">
+    <section class="summary-cards" id="expensesCards"></section>
+    <section class="trade-form">
+      <label>Category
+        <input id="expenseCategoryInput" type="text" maxlength="40" placeholder="API, Server, Ads…" list="expenseCategoryList" title="Pick one or type your own" />
+        <datalist id="expenseCategoryList"></datalist>
+      </label>
+      <label>Amount $
+        <input id="expenseAmountInput" type="number" step="0.01" min="0" />
+      </label>
+      <label>Date
+        <input id="expenseDateInput" type="date" />
+      </label>
+      <label>What for
+        <input id="expenseNoteInput" type="text" maxlength="200" placeholder="e.g. VPS for November" />
+      </label>
+      <button id="expenseAddBtn">Add</button>
+    </section>
+    <div class="table-card">
+      <table id="expensesTable">
+        <thead>
+          <tr><th>Date</th><th>Category</th><th>Amount</th><th>What for</th><th></th></tr>
+        </thead>
+        <tbody id="expensesBody">
+          <tr><td colspan="5" class="loading">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
   <!-- Только для владельца сайта: друзья с учётками в /mytrades это не видят (показывает trades.js по /api/me) -->
   <div id="siteOwnerSections" style="display:none;">
     <!-- Наші скіни, куплені клієнтами з вітрини /buy (ownSkins.js): трейд шлю сам. -->

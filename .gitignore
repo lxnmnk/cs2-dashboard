@@ -15,6 +15,7 @@ cs2-dashboard-update.tar.gz
 # Балансы участников бизнеса и их движения денег — данные, а не код
 capital.json
 debts.json
+expenses.json
 promoCodes.json
 
 # Поправки к балансам клиентов — тоже данные

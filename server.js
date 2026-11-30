@@ -48,6 +48,7 @@ const csfloatPurchases = require("./csfloatPurchases");
 const skinbuxSalesImport = require("./skinbuxSalesImport");
 const tradeFloats = require("./tradeFloats");
 const debts = require("./debts");
+const expenses = require("./expenses");
 const promoCodes = require("./promoCodes");
 const referrals = require("./referrals");
 const reviews = require("./reviews");
@@ -3401,6 +3402,34 @@ app.delete("/api/debts/:id", (req, res) => {
   try {
     debts.remove(req.params.id, req.session.username);
     res.json({ ok: true, ...debts.totalOwed(req.session.username) });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+// ---- Траты на бизнес (expenses.js) ----
+// API, сервер, реклама. Запись ручная, у каждого аккаунта панели своя.
+app.get("/api/expenses", (req, res) => {
+  try {
+    res.json({ ok: true, expenses: expenses.list(req.session.username) });
+  } catch (err) {
+    console.error("[expenses] Не прочитал траты:", err.message);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post("/api/expenses", (req, res) => {
+  try {
+    res.json({ ok: true, expense: expenses.add({ ...req.body, owner: req.session.username }) });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.delete("/api/expenses/:id", (req, res) => {
+  try {
+    expenses.remove(req.params.id, req.session.username);
+    res.json({ ok: true });
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message });
   }
