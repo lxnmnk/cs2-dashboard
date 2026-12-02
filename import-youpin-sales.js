@@ -149,6 +149,38 @@ const SALES = [
   { float: 0.2851831614971161, cny: 182.5, soldAt: "2026-11-06T21:12:20", name: "M4A4 | Temukau (FT)", cn: "M4A4 | 反冲精英" },
   { float: 0.476478099822998, cny: 161.2, soldAt: "2026-10-29T15:13:42", name: "M4A4 | Temukau (BS)", cn: "M4A4 | 反冲精英" },
   { float: 0.4381257891654968, cny: 243.0, soldAt: "2026-10-29T12:55:27", name: "AWP | Printstream (WW)", cn: "AWP | 印花集" },
+  // --- седьмая пачка скриншотов: 26.11-02.12 (холд 7 дней — запускать с --hold 7) ---
+  // fee — комиссия Youpin этой продажи в %: у 预售 (предпродажа, скин отдаётся
+  // после холда) — 1% ("交易服务费" в выписке), у обычной продажи — 0.
+  { float: 0.06722228974103928, cny: 400.0, soldAt: "2026-11-26T12:15:41", fee: 1, name: "M4A4 | Temukau (FN)", cn: "M4A4 | 反冲精英" },
+  { float: 0.05722842738032341, cny: 735.0, soldAt: "2026-11-26T11:56:29", fee: 1, name: "AK-47 | Bloodsport (FN)", cn: "AK-47 | 血腥运动" },
+  { float: 0.09531699866056442, cny: 220.0, soldAt: "2026-11-26T11:44:33", fee: 1, name: "Desert Eagle | Printstream (MW)", cn: "沙漠之鹰 | 印花集" },
+  { float: 0.15367183089256287, cny: 216.79, soldAt: "2026-11-26T10:57:38", fee: 1, name: "M4A1-S | Vaporwave (FT)", cn: "M4A1消音版 | 蒸汽波" },
+
+  { float: 0.1381167471408844, cny: 1955.0, soldAt: "2026-11-26T16:26:10", fee: 1, name: "★ Sport Gloves | Omega (MW)", cn: "运动手套（★）| 欧米伽" },
+  { float: 0.32123178243637085, cny: 333.0, soldAt: "2026-11-26T15:35:15", fee: 1, name: "AK-47 | B the Monster (FT)", cn: "AK-47 | 怪兽在B" },
+  { float: 0.2581612765789032, cny: 2950.0, soldAt: "2026-11-26T13:18:32", fee: 1, name: "★ Butterfly Knife | Black Laminate (FT)", cn: "蝴蝶刀（★）| 黑色层压板" },
+  { float: 0.06929780542850494, cny: 262.0, soldAt: "2026-11-26T12:17:54", fee: 1, name: "AWP | Neo-Noir (FN)", cn: "AWP | 黑色魅影" },
+
+  { float: 0.30007752776145935, cny: 148.0, soldAt: "2026-11-27T11:34:56", fee: 1, name: "M4A4 | Temukau (FT)", cn: "M4A4 | 反冲精英" },
+  { float: 0.06749705970287323, cny: 460.0, soldAt: "2026-11-26T22:12:18", fee: 1, name: "USP-S | Printstream (FN)", cn: "USP 消音版 | 印花集" },
+  { float: 0.1360839605331421, cny: 220.0, soldAt: "2026-11-26T19:08:16", fee: 1, name: "Desert Eagle | Printstream (MW)", cn: "沙漠之鹰 | 印花集" },
+  { float: 0.1827923208475113, cny: 297.65, soldAt: "2026-11-26T18:31:55", fee: 1, name: "★ Hydra Gloves | Case Hardened (FT)", cn: "九头蛇手套（★）| 表面淬火" },
+
+  { float: 0.3592117428779602, cny: 192.0, soldAt: "2026-11-27T15:17:47", fee: 1, name: "★ Hand Wraps | Arboreal (FT)", cn: "裹手（★）| 森林色调" },
+  { float: 0.36683857440948486, cny: 182.0, soldAt: "2026-11-27T13:32:06", fee: 1, name: "USP-S | Printstream (FT)", cn: "USP 消音版 | 印花集" },
+  { float: 0.3036498725414276, cny: 770.0, soldAt: "2026-11-27T12:13:30", fee: 1, name: "★ Sport Gloves | Scarlet Shamagh (FT)", cn: "运动手套（★）| 猩红头巾" },
+  { float: 0.2756553292274475, cny: 184.0, soldAt: "2026-11-27T11:41:28", fee: 1, name: "USP-S | Printstream (FT)", cn: "USP 消音版 | 印花集" },
+
+  { float: 0.2314082682132721, cny: 155.0, soldAt: "2026-11-28T20:22:47", fee: 1, name: "M4A4 | Neo-Noir (FT)", cn: "M4A4 | 黑色魅影" },
+  { float: 0.3823327422142029, cny: 539.5, soldAt: "2026-11-28T10:32:53", fee: 0, name: "★ Driver Gloves | ? (WW)", cn: "驾驶手套（★）| 针织手套" },
+  { float: 0.05441123247146606, cny: 1894.18, soldAt: "2026-11-27T16:56:23", fee: 1, name: "M4A1-S | Printstream (FN)", cn: "M4A1消音版 | 印花集" },
+  { float: 0.06477241963148117, cny: 1510.0, soldAt: "2026-11-27T16:30:01", fee: 1, name: "AK-47 | B the Monster (FN)", cn: "AK-47 | 怪兽在B" },
+
+  { float: 0.36145642399787903, cny: 2170.0, soldAt: "2026-12-02T19:16:04", fee: 0, name: "★ Sport Gloves | ? (FT)", cn: "运动手套（★）| 隐知" },
+  { float: 0.27499204874038696, cny: 3030.0, soldAt: "2026-12-02T10:46:38", fee: 1, name: "★ Karambit | Black Laminate (FT)", cn: "爪子刀（★）| 黑色层压板" },
+  { float: 0.13907462358474731, cny: 1587.0, soldAt: "2026-11-30T13:40:36", fee: 0, name: "★ Specialist Gloves | ? (MW)", cn: "专业手套（★）| 日芒" },
+  { float: 0.4235527217388153, cny: 347.5, soldAt: "2026-11-28T21:29:49", fee: 0, name: "★ Hydra Gloves | Case Hardened (WW)", cn: "九头蛇手套（★）| 表面淬火" },
 ];
 
 function arg(name) {
@@ -177,8 +209,9 @@ if (!Number.isFinite(feePercent) || feePercent < 0 || feePercent > 50) {
   process.exit(1);
 }
 
-function usd(cny) {
-  return Math.round(((cny * (1 - feePercent / 100)) / rate) * 100) / 100;
+// fee у продажи (sale.fee) важнее общего --fee: у 预售 комиссия 1%, у обычной 0.
+function usd(cny, fee = feePercent) {
+  return Math.round(((cny * (1 - fee / 100)) / rate) * 100) / 100;
 }
 
 const all = trades.listRawTrades(OWNER);
@@ -230,7 +263,7 @@ if (matched.length) {
   let bought = 0;
   let sold = 0;
   for (const { sale, trade } of matched) {
-    const price = usd(sale.cny);
+    const price = usd(sale.cny, sale.fee ?? feePercent);
     bought += Number(trade.buyPrice) || 0;
     sold += price;
     const profit = price - (Number(trade.buyPrice) || 0);
@@ -273,7 +306,7 @@ for (const { sale, trade } of matched) {
   try {
     trades.sellTrade(trade.id, OWNER, {
       sellSource: "youpin",
-      sellPrice: usd(sale.cny),
+      sellPrice: usd(sale.cny, sale.fee ?? feePercent),
       sellDate: new Date(sale.soldAt).toISOString(),
       sellSide: "ask", // на Youpin мы выставляем лот, а не сдаём в чужой бид
       sellHoldDays: holdDays,
