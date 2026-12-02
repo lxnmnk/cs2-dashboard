@@ -1893,7 +1893,7 @@ async function runCsfloatDelistGone() {
   let report;
   try {
     report = await csfloatAutoList.delistGone({ fetchSteamInventory: (id) => fetchInventory(id, { force: true }) });
-    csfloatGoneLastError = "";
+    if (!report.error) csfloatGoneLastError = "";
   } catch (err) {
     console.error("[csfloat-gone] Ошибка:", err.message);
     // Шумная ошибка (CSFloat лежит) — одно сообщение, пока она не сменится.
@@ -1903,8 +1903,17 @@ async function runCsfloatDelistGone() {
   }
   const line = (d) => `• ${d.name} — ${money(d.price)}`;
   if (report.removed.length) {
-    console.log(`[csfloat-gone] сняты: ${report.removed.map((d) => d.name).join(", ")}`);
-    notify([`🗑 Снял с CSFloat ${report.removed.length} лот(ов) — этих предметов уже нет в инвентаре:`, ...report.removed.map(line)].join("\n"));
+    console.log(`[csfloat-gone] сняты: ${report.removed.map((d) => `${d.name} (${d.why})`).join(", ")}`);
+    const sold = report.removed.filter((d) => d.why === "reserved");
+    const gone = report.removed.filter((d) => d.why !== "reserved");
+    if (sold.length) notify([`🗑 Снял с CSFloat ${sold.length} лот(ов) — эти скины уже проданы на Youpin (предпродажа) и ждут отдачи:`, ...sold.map(line)].join("\n"));
+    if (gone.length) notify([`🗑 Снял с CSFloat ${gone.length} лот(ов) — этих предметов уже нет в инвентаре:`, ...gone.map(line)].join("\n"));
+  }
+  // Сверка с инвентарём не прошла, но проданные (если были) уже сняты выше.
+  if (report.error) {
+    console.error("[csfloat-gone] Ошибка:", report.error);
+    if (report.error !== csfloatGoneLastError) notify(`⚠️ Сверка лотов CSFloat с инвентарём не прошла: ${report.error}. Повторю через несколько минут.`);
+    csfloatGoneLastError = report.error;
   }
   if (report.errors.length) {
     console.warn(`[csfloat-gone] не снялись: ${report.errors.map((d) => `${d.name}: ${d.error}`).join("; ")}`);
