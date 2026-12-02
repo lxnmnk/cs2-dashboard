@@ -1879,6 +1879,49 @@ async function runScheduledCsfloatAutoList() {
   }
 }
 
+// ---- Лоты CSFloat предметов, которых на аккаунте уже нет ----
+// Продал на Youpin — лот на CSFloat сам не снимается, а купят его там — штраф
+// за отмену. Сверяем стол с инвентарём и снимаем (csfloatAutoList.delistGone).
+// Пишем в Telegram, что сняли; ошибки и "пропало слишком много" — тоже, но
+// одно и то же не повторяем каждые 5 минут.
+let csfloatGoneLastAlert = "";
+let csfloatGoneLastError = "";
+
+async function runCsfloatDelistGone() {
+  const notify = (text) => sendOwnerMessage(text, payoutBotCredentials()).catch((e) => console.warn("[csfloat-gone] telegram:", e.message));
+  const money = (n) => `$${Number(n).toFixed(2)}`;
+  let report;
+  try {
+    report = await csfloatAutoList.delistGone({ fetchSteamInventory: (id) => fetchInventory(id, { force: true }) });
+    csfloatGoneLastError = "";
+  } catch (err) {
+    console.error("[csfloat-gone] Ошибка:", err.message);
+    // Шумная ошибка (CSFloat лежит) — одно сообщение, пока она не сменится.
+    if (err.message !== csfloatGoneLastError) notify(`⚠️ Сверка лотов CSFloat с инвентарём не прошла: ${err.message}. Повторю через несколько минут.`);
+    csfloatGoneLastError = err.message;
+    return;
+  }
+  const line = (d) => `• ${d.name} — ${money(d.price)}`;
+  if (report.removed.length) {
+    console.log(`[csfloat-gone] сняты: ${report.removed.map((d) => d.name).join(", ")}`);
+    notify([`🗑 Снял с CSFloat ${report.removed.length} лот(ов) — этих предметов уже нет в инвентаре:`, ...report.removed.map(line)].join("\n"));
+  }
+  if (report.errors.length) {
+    console.warn(`[csfloat-gone] не снялись: ${report.errors.map((d) => `${d.name}: ${d.error}`).join("; ")}`);
+    notify([`❌ Не смог снять с CSFloat лоты предметов, которых нет в инвентаре. Сними руками, иначе при покупке будет штраф:`, ...report.errors.map((d) => `${line(d)} (${d.error})`)].join("\n"));
+  }
+  const alert = report.held ? report.held.missing.map((d) => d.assetId).sort().join(",") : "";
+  if (alert && alert !== csfloatGoneLastAlert) {
+    notify(
+      [
+        `⚠️ На CSFloat ${report.held.missing.length} лотов, которых не видно в инвентаре. Это больше ${report.held.limit} сразу — похоже на сбой ответа, поэтому ничего не снимаю. Проверь руками:`,
+        ...report.held.missing.map(line),
+      ].join("\n")
+    );
+  }
+  csfloatGoneLastAlert = alert;
+}
+
 app.get("/api/csfloat-autolist/preview", requireSiteOwner, async (req, res) => {
   try {
     // ?adopt=1 — план с лотами, выставленными руками, как в режиме "all".
@@ -3832,6 +3875,25 @@ app.listen(PORT, async () => {
     const autoListMs = csfloatAutoList.settings(config).intervalHours * 60 * 60 * 1000;
     setInterval(runScheduledCsfloatAutoList, autoListMs);
     console.log("[csfloat-autolist] Включено.");
+  }
+
+  // Снятие лотов CSFloat, предметов которых уже нет на аккаунте — независимо
+  // от автовыставления: ручные лоты тоже.
+  const goneMinutes = Number(csfloatAutoList.settings(config).goneCheckMinutes) || 0;
+  if (process.env.CSFLOAT_API_KEY && goneMinutes > 0) {
+    let goneRunning = false;
+    const tick = async () => {
+      if (goneRunning) return;
+      goneRunning = true;
+      try {
+        await runCsfloatDelistGone();
+      } finally {
+        goneRunning = false;
+      }
+    };
+    setTimeout(tick, 60 * 1000);
+    setInterval(tick, goneMinutes * 60 * 1000);
+    console.log(`[csfloat-gone] Включено: раз в ${goneMinutes} мин.`);
   }
 
   // Боты: csf_bargains берёт лоты CSFloat из live-опроса бота арбитража,

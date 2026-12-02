@@ -9,6 +9,9 @@
 //      случае снимаем;
 //   4. наши лоты переоцениваем, если Youpin поменялся.
 //
+// Отдельно, раз в goneCheckMinutes (delistGone): лоты предметов, которых на
+// аккаунте уже нет (продан на Youpin, передан), снимаем — и свои, и ручные.
+//
 // Трогаем только лоты, которые выставили сами (csfloatAutoListings.json).
 // Лоты, выставленные руками, не меняем (кроме режима adopt). Если наш лот
 // сняли руками или поменяли ему цену — больше его не трогаем, человек так
@@ -43,6 +46,8 @@ const DEFAULTS = {
   // стоит дороже средней цены Youpin — такие не выставляем и чужие (ручные)
   // лоты с ними не трогаем: цену ставит человек. 0 — выключено.
   lowFloatSkipPercent: 10,
+  // Как часто сверять стол CSFloat с инвентарём (delistGone). 0 — выключено.
+  goneCheckMinutes: 5,
 };
 
 // Диапазоны флоата по износу.
@@ -224,6 +229,19 @@ function decide(item, row, cfg, bid = 0) {
   return { price, basis };
 }
 
+// Проход автовыставления и сверка стола работают с одними лотами и одним
+// файлом состояния — по очереди, не одновременно.
+let chain = Promise.resolve();
+function exclusive(fn) {
+  const p = chain.then(fn, fn);
+  chain = p.catch(() => {});
+  return p;
+}
+
+function run(rows, config, opts) {
+  return exclusive(() => runOnce(rows, config, opts));
+}
+
 /**
  * Один проход. apply=false — только план, на CSFloat ничего не меняется.
  * adopt=true — лоты, выставленные руками, тоже берём под себя: переоцениваем
@@ -231,7 +249,7 @@ function decide(item, row, cfg, bid = 0) {
  * показываем — с текущей ценой рядом с ценой Youpin.
  * Возвращает отчёт { at, apply, actions: [{ action, name, float, price, reason }] }.
  */
-async function run(rows, config, { apply = false, adopt = false } = {}) {
+async function runOnce(rows, config, { apply = false, adopt = false } = {}) {
   const apiKey = process.env.CSFLOAT_API_KEY;
   if (!apiKey) throw new Error("CSFLOAT_API_KEY не задан в .env");
   if (!rows.length) throw new Error("цены ещё не загружены");
@@ -422,6 +440,123 @@ async function run(rows, config, { apply = false, adopt = false } = {}) {
   return { at: new Date().toISOString(), apply, inventory: inventory.length, actions };
 }
 
+// ---- Лоты предметов, которых на аккаунте уже нет ----
+// Предмет выставлен и на CSFloat, и, например, на Youpin. Продался на Youpin —
+// лот на CSFloat висит дальше, CSFloat сам его не снимает. Купят его там —
+// продажа сорвётся, а за отмену CSFloat берёт штраф. Поэтому сверяем стол с
+// инвентарём и снимаем такие лоты — и свои, и выставленные руками.
+//
+// "Предмета нет" — только когда сходится всё:
+//   - его нет в инвентаре CSFloat (/me/inventory, выставленные предметы там
+//     есть — с listing_id). Публичный инвентарь Steam один не годится: свежие
+//     предметы под защитой трейда Steam прячет (проверено 02.12.2026: видно
+//     93 из 117, и 7 живых лотов выглядели бы "ушедшими");
+//   - Steam его тоже не показывает (если инвентарь прочитался): показывает —
+//     значит, точно на месте;
+//   - так два прохода подряд, с промежутком GONE_CONFIRM_MS: разовый кривой
+//     ответ лот не снимет.
+// "Пропало" больше GONE_MASS_LIMIT лотов разом — скорее сбой ответа, чем
+// продажи: ничего не снимаем, отчёт говорит владельцу проверить руками.
+const GONE_CONFIRM_MS = 4 * 60 * 1000;
+const GONE_MASS_LIMIT = 5;
+const goneSeen = new Map(); // assetId -> когда впервые не нашли (ms)
+
+const describeListing = (l) => ({
+  listingId: String(l.id),
+  assetId: String(l.item.asset_id),
+  name: l.item.market_hash_name || "?",
+  price: Math.round(Number(l.price)) / 100,
+});
+
+/**
+ * Один проход сверки. Отчёт: { listings, removed, waiting, errors, held }.
+ * fetchSteamInventory(steamId) -> [{ assetId }] — необязательная проверка.
+ */
+function delistGone({ apply = true, fetchSteamInventory = null, now = Date.now } = {}) {
+  return exclusive(async () => {
+    const apiKey = process.env.CSFLOAT_API_KEY;
+    if (!apiKey) throw new Error("CSFLOAT_API_KEY не задан в .env");
+    const report = { at: new Date(now()).toISOString(), apply, listings: 0, removed: [], waiting: [], errors: [], held: null };
+
+    const me = await api(apiKey, "GET", "/me");
+    const steamId = me?.user?.steam_id;
+    if (!steamId) throw new Error("CSFloat не вернул steam_id");
+    const stallRaw = await api(apiKey, "GET", `/users/${steamId}/stall?limit=999`).catch(() =>
+      api(apiKey, "GET", `/users/${steamId}/stall?limit=40`)
+    );
+    const stall = (Array.isArray(stallRaw) ? stallRaw : stallRaw?.data || []).filter(
+      (l) => l?.id && l.item?.asset_id && (l.state == null || l.state === "listed")
+    );
+    report.listings = stall.length;
+    if (!stall.length) {
+      goneSeen.clear();
+      return report;
+    }
+
+    const invRaw = await api(apiKey, "GET", "/me/inventory");
+    const inv = Array.isArray(invRaw) ? invRaw : invRaw?.data || invRaw?.items || [];
+    // Пустой инвентарь при висящих лотах — это сбой ответа, а не продажа всего.
+    if (!inv.length) throw new Error("инвентарь CSFloat пришёл пустым — не сверяю");
+    const inCsfloat = new Set(inv.map((it) => String(it.asset_id ?? it.item?.asset_id ?? "")));
+    let inSteam = null;
+    if (fetchSteamInventory) {
+      try {
+        const items = await fetchSteamInventory(String(steamId));
+        if (items?.length) inSteam = new Set(items.map((i) => String(i.assetId)));
+      } catch {
+        // Steam недоступен — сверяем только по CSFloat (две проверки подряд)
+      }
+    }
+
+    const t = now();
+    const missing = stall.filter((l) => {
+      const a = String(l.item.asset_id);
+      return !inCsfloat.has(a) && !(inSteam && inSteam.has(a));
+    });
+    const missingIds = new Set(missing.map((l) => String(l.item.asset_id)));
+    for (const a of [...goneSeen.keys()]) if (!missingIds.has(a)) goneSeen.delete(a);
+    for (const a of missingIds) if (!goneSeen.has(a)) goneSeen.set(a, t);
+    const confirmed = missing.filter((l) => t - goneSeen.get(String(l.item.asset_id)) >= GONE_CONFIRM_MS);
+    report.waiting = missing.filter((l) => !confirmed.includes(l)).map(describeListing);
+
+    if (missing.length > GONE_MASS_LIMIT) {
+      report.held = { missing: missing.map(describeListing), limit: GONE_MASS_LIMIT };
+      return report;
+    }
+    if (!apply) {
+      report.removed = confirmed.map((l) => ({ ...describeListing(l), planned: true }));
+      return report;
+    }
+
+    const state = loadState();
+    let changed = false;
+    for (const l of confirmed) {
+      const d = describeListing(l);
+      try {
+        await api(apiKey, "DELETE", `/listings/${l.id}`);
+        report.removed.push(d);
+      } catch (err) {
+        if (err.status !== 404) {
+          report.errors.push({ ...d, error: err.message });
+          await sleep(CALL_GAP_MS);
+          continue;
+        }
+        report.removed.push({ ...d, already: true });
+      }
+      goneSeen.delete(d.assetId);
+      // Свой лот забываем без отметки "сняли руками": если предмет всё же
+      // вернётся, автовыставление выставит его снова.
+      if (state.listings[d.assetId]) {
+        delete state.listings[d.assetId];
+        changed = true;
+      }
+      await sleep(CALL_GAP_MS);
+    }
+    if (changed) saveState(state);
+    return report;
+  });
+}
+
 /** Короткая сводка для лога: сколько чего. */
 function summary(report) {
   const count = (a) => report.actions.filter((x) => x.action === a && !x.error).length;
@@ -429,4 +564,4 @@ function summary(report) {
   return `${report.apply ? "" : "план (ничего не менялось): "}выставлено ${count("list")}, переоценено ${count("reprice")}, снято ${count("delist")}, пропущено ${count("skip")}${errors ? `, ошибок ${errors}` : ""}`;
 }
 
-module.exports = { run, summary, settings, decide, api, topBuyOrder, ownedItems };
+module.exports = { run, summary, settings, decide, api, topBuyOrder, ownedItems, delistGone, GONE_MASS_LIMIT, _goneSeen: goneSeen };
