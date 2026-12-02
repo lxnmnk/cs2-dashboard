@@ -50,6 +50,7 @@ const tradeFloats = require("./tradeFloats");
 const debts = require("./debts");
 const expenses = require("./expenses");
 const promoCodes = require("./promoCodes");
+const priceFeed = require("./priceFeed");
 const referrals = require("./referrals");
 const reviews = require("./reviews");
 const { categoryOf, weaponOf, CATEGORY_ORDER, WEAPONS } = require("./itemCategory");
@@ -418,6 +419,8 @@ const PUBLIC_PATHS = new Set([
   // QR-код адреси поповнення (бібліотека qrcode-generator, MIT, локальна копія).
   "/qrcode.js",
   "/api/public/rate",
+  // Файл цін для порівнялок — доступ за ключем партнера (priceFeed.js).
+  "/api/public/price-feed",
   "/api/public/campaign",
   // Банер акції (Black Friday) — на головній і в кабінеті.
   "/campaign.js",
@@ -2109,6 +2112,19 @@ app.get("/api/public/campaign", (req, res) => {
       ? { code: c.code, bonusPercent: c.bonusPercent, payoutMethod: c.payoutMethod || null, startsAt: c.startsAt, endsAt: c.endsAt, uahRate: uahRateSell }
       : null,
   });
+});
+
+// Файл цін для сайтів-порівнялок: у кожного свій ключ, ціни з кодом партнера.
+app.get("/api/public/price-feed", (req, res) => {
+  const { status, body } = priceFeed.respond({
+    config,
+    key: req.get("x-api-key") || req.query.key,
+    prices: { rows: cache.rows, updatedAt: cache.updatedAt },
+    baseDiscount: pricingSettings.get().sellDiscount,
+    findPromo: (code) => promoCodes.find(code),
+    quote: sellQuoteFor,
+  });
+  res.status(status).set("Cache-Control", "no-store").type("application/json").send(body);
 });
 
 app.get("/api/public/rate", (req, res) => {
