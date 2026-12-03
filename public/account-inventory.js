@@ -35,6 +35,8 @@ const CFG = window.ACCOUNT_CONFIG;
 // Мінімальна сума одного продажу; сервер перевіряє те саме й підкаже своє
 // значення в помилці MIN_SALE, якщо його змінили в config.json.
 let MIN_SALE = 10;
+// Іде запит продажу — кнопку не вмикаємо, хоч би що перемалювало кошик.
+let selling = false;
 
 const inventoryListEl = document.getElementById("inventoryList");
 const inventoryLoadingEl = document.getElementById("inventoryLoading");
@@ -590,6 +592,45 @@ cartClearBtn?.addEventListener("click", () => {
   renderCart();
 });
 
+// Поки сервер створює угоду й надсилає обмін (кілька секунд), на кнопці
+// крутилка й текст — інакше людина не розуміє, що треба почекати, і тисне ще.
+const SELLING_TEXT = {
+  uk: {
+    sending: "Надсилаємо обмін…",
+    wait: "Зачекай кілька секунд — готуємо обмін у Steam. Не закривай сторінку.",
+    network: "немає зв'язку з сервером, спробуй ще раз",
+  },
+  ru: {
+    sending: "Отправляем обмен…",
+    wait: "Подожди несколько секунд — готовим обмен в Steam. Не закрывай страницу.",
+    network: "нет связи с сервером, попробуй ещё раз",
+  },
+  en: {
+    sending: "Sending trade offer…",
+    wait: "Hang on a few seconds — we're preparing the Steam trade offer. Don't close this page.",
+    network: "couldn't reach the server, please try again",
+  },
+}[{ ru: "ru", en: "en" }[document.documentElement.lang] || "uk"];
+
+let sellBtnLabel = null;
+
+function setSelling(on) {
+  selling = on;
+  if (on) {
+    sellBtnLabel = sellAutoBtn.textContent;
+    const spinner = document.createElement("span");
+    spinner.className = "btn-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    sellAutoBtn.replaceChildren(spinner, SELLING_TEXT.sending);
+  } else if (sellBtnLabel != null) {
+    sellAutoBtn.textContent = sellBtnLabel;
+  }
+  sellAutoBtn.disabled = on;
+  sellAutoBtn.classList.toggle("is-loading", on);
+  sellAutoBtn.setAttribute("aria-busy", String(on));
+  sellStatusEl.textContent = on ? SELLING_TEXT.wait : "";
+}
+
 sellAutoBtn?.addEventListener("click", async () => {
   if (!cart.length) return;
   if (!window.ACCOUNT_CUSTOMER?.tradeUrl) {
@@ -606,24 +647,30 @@ sellAutoBtn?.addEventListener("click", async () => {
     return;
   }
 
-  sellAutoBtn.disabled = true;
-  sellStatusEl.textContent = "";
-
-  const res = await fetch("/api/account/sell", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    // Ціни, які клієнт бачив у кошику: сервер не продасть дешевше за них.
-    body: JSON.stringify({
-      assetIds: cart.map((it) => it.assetId),
-      expectedPrices: Object.fromEntries(cart.map((it) => [it.assetId, it.price])),
-      payoutMethod,
-      payoutDetails,
-      useReferralBalance: useReferralInput.checked,
-    }),
-  });
-  const data = await res.json();
-
-  sellAutoBtn.disabled = false;
+  if (selling) return;
+  setSelling(true);
+  let data;
+  try {
+    const res = await fetch("/api/account/sell", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      // Ціни, які клієнт бачив у кошику: сервер не продасть дешевше за них.
+      body: JSON.stringify({
+        assetIds: cart.map((it) => it.assetId),
+        expectedPrices: Object.fromEntries(cart.map((it) => [it.assetId, it.price])),
+        payoutMethod,
+        payoutDetails,
+        useReferralBalance: useReferralInput.checked,
+      }),
+    });
+    data = await res.json();
+  } catch {
+    // Мережа впала або сервер віддав не JSON — кнопку повертаємо, а не
+    // лишаємо назавжди вимкненою.
+    data = { error: SELLING_TEXT.network };
+  } finally {
+    setSelling(false);
+  }
 
   if (data.error === "PRICE_CHANGED") {
     await repriceCart();
@@ -1121,7 +1168,7 @@ function renderCart() {
   if (belowMin) {
     cartEmptyLine.textContent = (CFG.minSaleNote || "").replace("{min}", price(MIN_SALE)).replace("{left}", price(MIN_SALE - total));
   }
-  if (sellBtn) sellBtn.disabled = !cart.length || belowMin;
+  if (sellBtn) sellBtn.disabled = selling || !cart.length || belowMin;
 
   // Дата виплати: гроші приходять після холду Steam — 7 днів від обміну.
   const unlock = new Date(Date.now() + 7 * 86400000);

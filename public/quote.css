@@ -737,6 +737,19 @@ a { color: var(--gold); }
   cursor: pointer;
 }
 .btn-gold:hover { opacity: 0.88; }
+/* Кнопка ждёт ответа сервера (продажа в кабинете): крутилка слева от текста. */
+.btn-gold.is-loading { cursor: progress; opacity: 0.85; }
+.btn-spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(20, 16, 10, 0.25);
+  border-top-color: #14100a;
+  border-radius: 50%;
+  animation: btn-spin 0.7s linear infinite;
+}
+@keyframes btn-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .btn-spinner { animation-duration: 1.6s; } }
 
 .btn-small {
   background: var(--gold-soft);
