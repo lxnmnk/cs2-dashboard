@@ -181,6 +181,47 @@ const SALES = [
   { float: 0.27499204874038696, cny: 3030.0, soldAt: "2026-12-02T10:46:38", fee: 1, name: "★ Karambit | Black Laminate (FT)", cn: "爪子刀（★）| 黑色层压板" },
   { float: 0.13907462358474731, cny: 1587.0, soldAt: "2026-11-30T13:40:36", fee: 0, name: "★ Specialist Gloves | ? (MW)", cn: "专业手套（★）| 日芒" },
   { float: 0.4235527217388153, cny: 347.5, soldAt: "2026-11-28T21:29:49", fee: 0, name: "★ Hydra Gloves | Case Hardened (WW)", cn: "九头蛇手套（★）| 表面淬火" },
+
+  // --- восьмая пачка: 已完成 на 03.12 — отданные предпродажи 26-27.11 и обычные продажи (курс 6.66, --hold 7) ---
+  { float: 0.25758394598960876, cny: 182.0, soldAt: "2026-11-26T10:59:26", fee: 1, name: "USP-S | Printstream (FT)", cn: "USP 消音版 | 印花集" },
+  { float: 0.33759286999702454, cny: 1488.0, soldAt: "2026-11-26T10:55:25", fee: 1, name: "★ Sport Gloves | Slingshot (FT)", cn: "运动手套（★）| 弹弓" },
+  { float: 0.06848056614398956, cny: 1230.0, soldAt: "2026-11-17T19:55:05", fee: 0, name: "M4A4 | ? (FN)", cn: "M4A4 | 吞天巨蛇" },
+
+  { float: 0.3232184648513794, cny: 800.0, soldAt: "2026-11-26T11:27:14", fee: 1, name: "M4A1-S | Printstream (FT)", cn: "M4A1消音版 | 印花集" },
+
+  { float: 0.34509533643722534, cny: 810.0, soldAt: "2026-11-26T13:57:36", fee: 1, name: "★ Sport Gloves | Omega (FT)", cn: "运动手套（★）| 欧米伽" },
+  { float: 0.3511069715023041, cny: 765.0, soldAt: "2026-11-26T13:31:10", fee: 1, name: "★ Sport Gloves | Scarlet Shamagh (FT)", cn: "运动手套（★）| 猩红头巾" },
+
+  { float: 0.04700436815619469, cny: 780.0, soldAt: "2026-11-26T16:08:37", fee: 1, name: "AWP | Printstream (FN)", cn: "AWP | 印花集" },
+  { float: 0.3509995341300964, cny: 174.0, soldAt: "2026-11-26T15:13:28", fee: 1, name: "Desert Eagle | Printstream (FT)", cn: "沙漠之鹰 | 印花集" },
+  { float: 0.3299697637557983, cny: 174.0, soldAt: "2026-11-26T14:27:02", fee: 1, name: "Desert Eagle | Printstream (FT)", cn: "沙漠之鹰 | 印花集" },
+
+  { float: 0.346354216337204, cny: 335.0, soldAt: "2026-11-26T17:47:14", fee: 1, name: "AK-47 | B the Monster (FT)", cn: "AK-47 | 怪兽在B" },
+  { float: 0.3140774667263031, cny: 400.0, soldAt: "2026-11-26T16:20:30", fee: 1, name: "★ Hand Wraps | Overprint (FT)", cn: "裹手（★）| 套印" },
+  { float: 0.3456272780895233, cny: 335.0, soldAt: "2026-11-26T16:19:15", fee: 1, name: "AK-47 | B the Monster (FT)", cn: "AK-47 | 怪兽在B" },
+
+  { float: 0.2880707085132599, cny: 182.0, soldAt: "2026-11-26T18:56:26", fee: 1, name: "USP-S | Printstream (FT)", cn: "USP 消音版 | 印花集" },
+  { float: 0.1371503323316574, cny: 220.0, soldAt: "2026-11-26T18:15:41", fee: 1, name: "Desert Eagle | Printstream (MW)", cn: "沙漠之鹰 | 印花集" },
+
+  { float: 0.3309832811355591, cny: 218.0, soldAt: "2026-11-27T09:41:45", fee: 1, name: "AWP | Printstream (FT)", cn: "AWP | 印花集" },
+  { float: 0.2262139618396759, cny: 150.0, soldAt: "2026-11-27T09:26:43", fee: 1, name: "M4A4 | Temukau (FT)", cn: "M4A4 | 反冲精英" },
+  { float: 0.3406924605369568, cny: 182.0, soldAt: "2026-11-27T00:30:46", fee: 1, name: "USP-S | Printstream (FT)", cn: "USP 消音版 | 印花集" },
+
+  { float: 0.3377103209495544, cny: 148.0, soldAt: "2026-11-27T11:34:33", fee: 1, name: "M4A4 | Temukau (FT)", cn: "M4A4 | 反冲精英" },
+  { float: 0.11305894702672958, cny: 1143.0, soldAt: "2026-11-27T11:25:52", fee: 1, name: "M4A1-S | Printstream (MW)", cn: "M4A1消音版 | 印花集" },
+  { float: 0.27907702326774597, cny: 218.0, soldAt: "2026-11-27T10:14:25", fee: 1, name: "AWP | Printstream (FT)", cn: "AWP | 印花集" },
+
+  { float: 0.10028936713933945, cny: 220.0, soldAt: "2026-11-27T13:21:51", fee: 1, name: "AWP | Neo-Noir (MW)", cn: "AWP | 黑色魅影" },
+  { float: 0.06859643012285233, cny: 402.0, soldAt: "2026-11-27T12:23:28", fee: 1, name: "M4A4 | Temukau (FN)", cn: "M4A4 | 反冲精英" },
+
+  { float: 0.21196910738945007, cny: 3228.0, soldAt: "2026-11-27T15:01:44", fee: 1, name: "★ Butterfly Knife | Damascus Steel (FT)", cn: "蝴蝶刀（★）| 大马士革钢" },
+  { float: 0.12846270203590393, cny: 220.0, soldAt: "2026-11-27T14:53:18", fee: 1, name: "AWP | Neo-Noir (MW)", cn: "AWP | 黑色魅影" },
+
+  { float: 0.3263833820819855, cny: 153.99, soldAt: "2026-12-02T22:03:34", fee: 0, name: "★ Driver Gloves | Racing Green (FT)", cn: "驾驶手套（★）| 墨绿色调" },
+  { float: 0.3825223445892334, cny: 572.5, soldAt: "2026-12-02T21:33:03", fee: 0, name: "★ Specialist Gloves | ? (WW)", cn: "专业手套（★）| 老虎精英" },
+  { float: 0.11644604802131653, cny: 290.5, soldAt: "2026-12-02T21:12:09", fee: 0, name: "USP-S | Printstream (MW)", cn: "USP 消音版 | 印花集" },
+
+  { float: 0.3668641149997711, cny: 780.0, soldAt: "2026-12-02T09:05:42", fee: 1, name: "★ Sport Gloves | ? (FT)", cn: "运动手套（★）| 寒霜" },
 ];
 
 function arg(name) {
