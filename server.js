@@ -1886,6 +1886,9 @@ async function runScheduledCsfloatAutoList() {
 // одно и то же не повторяем каждые 5 минут.
 let csfloatGoneLastAlert = "";
 let csfloatGoneLastError = "";
+// Любой 429 CSFloat (/me, стол, инвентарь) — одна и та же проблема: общий
+// лимит ключа. Разные тексты 429 не должны слать новое сообщение каждый проход.
+const csfloatGoneErrorKey = (msg) => (/\b429\b/.test(String(msg)) ? "429" : String(msg));
 
 async function runCsfloatDelistGone() {
   const notify = (text) => sendOwnerMessage(text, payoutBotCredentials()).catch((e) => console.warn("[csfloat-gone] telegram:", e.message));
@@ -1897,8 +1900,8 @@ async function runCsfloatDelistGone() {
   } catch (err) {
     console.error("[csfloat-gone] Ошибка:", err.message);
     // Шумная ошибка (CSFloat лежит) — одно сообщение, пока она не сменится.
-    if (err.message !== csfloatGoneLastError) notify(`⚠️ Сверка лотов CSFloat с инвентарём не прошла: ${err.message}. Повторю через несколько минут.`);
-    csfloatGoneLastError = err.message;
+    if (csfloatGoneErrorKey(err.message) !== csfloatGoneLastError) notify(`⚠️ Сверка лотов CSFloat с инвентарём не прошла: ${err.message}. Повторю через несколько минут.`);
+    csfloatGoneLastError = csfloatGoneErrorKey(err.message);
     return;
   }
   const line = (d) => `• ${d.name} — ${money(d.price)}`;
@@ -1912,8 +1915,8 @@ async function runCsfloatDelistGone() {
   // Сверка с инвентарём не прошла, но проданные (если были) уже сняты выше.
   if (report.error) {
     console.error("[csfloat-gone] Ошибка:", report.error);
-    if (report.error !== csfloatGoneLastError) notify(`⚠️ Сверка лотов CSFloat с инвентарём не прошла: ${report.error}. Повторю через несколько минут.`);
-    csfloatGoneLastError = report.error;
+    if (csfloatGoneErrorKey(report.error) !== csfloatGoneLastError) notify(`⚠️ Сверка лотов CSFloat с инвентарём не прошла: ${report.error}. Повторю через несколько минут.`);
+    csfloatGoneLastError = csfloatGoneErrorKey(report.error);
   }
   if (report.errors.length) {
     console.warn(`[csfloat-gone] не снялись: ${report.errors.map((d) => `${d.name}: ${d.error}`).join("; ")}`);

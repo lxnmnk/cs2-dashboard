@@ -111,6 +111,20 @@ async function api(apiKey, method, urlPath, body) {
   return data;
 }
 
+// steam_id аккаунта ключа не меняется — /me спрашиваем один раз на процесс.
+// Раньше сверка лотов дёргала /me каждые 5 минут и ловила 429 "Rate exceeded",
+// когда общий лимит ключа съедал live-скан арб-бота (03.12.2026).
+const steamIdByKey = new Map();
+async function mySteamId(apiKey) {
+  if (!steamIdByKey.has(apiKey)) {
+    const me = await api(apiKey, "GET", "/me");
+    const id = me?.user?.steam_id;
+    if (!id) return null;
+    steamIdByKey.set(apiKey, String(id));
+  }
+  return steamIdByKey.get(apiKey);
+}
+
 // ---- Инвентарь CSFloat (/me/inventory) — один общий читатель ----
 // Вызов дорогой: CSFloat тянет инвентарь из Steam и частые запросы режет —
 // 429 "too many requests" часами подряд, когда сверка лотов дёргала его раз в
@@ -183,8 +197,7 @@ function normalizeInventoryItem(it) {
 async function stallListings(apiKey) {
   const byAsset = new Map();
   try {
-    const me = await api(apiKey, "GET", "/me");
-    const steamId = me?.user?.steam_id;
+    const steamId = await mySteamId(apiKey);
     if (!steamId) return byAsset;
     const stall = await api(apiKey, "GET", `/users/${steamId}/stall?limit=999`).catch(() =>
       api(apiKey, "GET", `/users/${steamId}/stall?limit=40`)
@@ -215,8 +228,7 @@ async function ownedItems(apiKey) {
   // Сверка продаж: предмет мог уйти только что — снимок не старше минуты.
   const { items: inv } = await meInventory(apiKey, { maxAgeMs: 60 * 1000 });
   for (const raw of inv) add(raw);
-  const me = await api(apiKey, "GET", "/me");
-  const steamId = me?.user?.steam_id;
+  const steamId = await mySteamId(apiKey);
   if (steamId) {
     const stall = await api(apiKey, "GET", `/users/${steamId}/stall?limit=999`).catch(() =>
       api(apiKey, "GET", `/users/${steamId}/stall?limit=40`)
@@ -545,8 +557,7 @@ function delistGone({ apply = true, fetchSteamInventory = null, now = Date.now }
     if (!apiKey) throw new Error("CSFLOAT_API_KEY не задан в .env");
     const report = { at: new Date(now()).toISOString(), apply, listings: 0, removed: [], waiting: [], errors: [], held: null, error: null };
 
-    const me = await api(apiKey, "GET", "/me");
-    const steamId = me?.user?.steam_id;
+    const steamId = await mySteamId(apiKey);
     if (!steamId) throw new Error("CSFloat не вернул steam_id");
     const stallRaw = await api(apiKey, "GET", `/users/${steamId}/stall?limit=999`).catch(() =>
       api(apiKey, "GET", `/users/${steamId}/stall?limit=40`)
