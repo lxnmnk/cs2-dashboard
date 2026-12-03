@@ -111,6 +111,57 @@ async function api(apiKey, method, urlPath, body) {
   return data;
 }
 
+// ---- Инвентарь CSFloat (/me/inventory) — один общий читатель ----
+// Вызов дорогой: CSFloat тянет инвентарь из Steam и частые запросы режет —
+// 429 "too many requests" часами подряд, когда сверка лотов дёргала его раз в
+// 5 минут (03.12.2026). Поэтому: свежий снимок переиспользуем, одновременные
+// запросы склеиваем, после 429 не трогаем инвентарь INVENTORY_BACKOFF_MS
+// (каждый следующий 429 подряд — дольше), успешный ответ сбрасывает паузу.
+const INVENTORY_BACKOFF_MS = [30, 60, 120, 240].map((m) => m * 60 * 1000);
+const inventoryCache = { items: null, at: 0, pending: null, blockedUntil: 0, strikes: 0 };
+const INVENTORY_LIMITED = "CSFloat ограничил запросы инвентаря (429) — делаю паузу и пробую реже";
+
+/**
+ * Предметы /me/inventory и время снимка: { items, at }. Снимок не старше
+ * maxAgeMs берётся из памяти. Пустой ответ не кэшируется (это сбой, а не
+ * пустой инвентарь — решает вызывающий).
+ */
+function meInventory(apiKey, { maxAgeMs = 0, now = Date.now } = {}) {
+  const c = inventoryCache;
+  if (c.items && now() - c.at <= maxAgeMs) return Promise.resolve({ items: c.items, at: c.at });
+  if (c.pending) return c.pending;
+  if (now() < c.blockedUntil) {
+    const err = new Error(INVENTORY_LIMITED);
+    err.status = 429;
+    return Promise.reject(err);
+  }
+  c.pending = api(apiKey, "GET", "/me/inventory")
+    .then(
+      (raw) => {
+        const items = Array.isArray(raw) ? raw : raw?.data || raw?.items || [];
+        const at = now();
+        c.strikes = 0;
+        c.blockedUntil = 0;
+        if (items.length) Object.assign(c, { items, at });
+        return { items, at };
+      },
+      (err) => {
+        if (err.status !== 429) throw err;
+        const wait = INVENTORY_BACKOFF_MS[Math.min(c.strikes, INVENTORY_BACKOFF_MS.length - 1)];
+        c.strikes++;
+        c.blockedUntil = now() + wait;
+        console.warn(`[csfloat] /me/inventory: 429, следующая попытка через ${wait / 60000} мин`);
+        const limited = new Error(INVENTORY_LIMITED);
+        limited.status = 429;
+        throw limited;
+      }
+    )
+    .finally(() => {
+      c.pending = null;
+    });
+  return c.pending;
+}
+
 /** Предмет инвентаря -> { assetId, rowKey, name, float, tradable }. */
 function normalizeInventoryItem(it) {
   const name = it.market_hash_name || it.item?.market_hash_name || "";
@@ -161,8 +212,9 @@ async function ownedItems(apiKey) {
     const it = normalizeInventoryItem(raw);
     if (it.name && it.float != null) out.push({ marketHashName: it.rowKey, float: Number(it.float), source: "csfloat" });
   };
-  const inv = await api(apiKey, "GET", "/me/inventory");
-  for (const raw of Array.isArray(inv) ? inv : inv?.data || inv?.items || []) add(raw);
+  // Сверка продаж: предмет мог уйти только что — снимок не старше минуты.
+  const { items: inv } = await meInventory(apiKey, { maxAgeMs: 60 * 1000 });
+  for (const raw of inv) add(raw);
   const me = await api(apiKey, "GET", "/me");
   const steamId = me?.user?.steam_id;
   if (steamId) {
@@ -285,8 +337,8 @@ async function runOnce(rows, config, { apply = false, adopt = false } = {}) {
 
   // 2. Инвентарь. Выставленные предметы в нём тоже бывают — их отличаем по
   //    нашему списку.
-  const inventoryRaw = await api(apiKey, "GET", "/me/inventory");
-  const inventory = (Array.isArray(inventoryRaw) ? inventoryRaw : inventoryRaw?.data || inventoryRaw?.items || [])
+  const { items: inventoryRaw } = await meInventory(apiKey, { maxAgeMs: 5 * 60 * 1000 });
+  const inventory = inventoryRaw
     .map(normalizeInventoryItem)
     .filter((it) => it.assetId && it.name);
   const inInventory = new Set(inventory.map((it) => it.assetId));
@@ -461,13 +513,18 @@ async function runOnce(rows, config, { apply = false, adopt = false } = {}) {
 //     93 из 117, и 7 живых лотов выглядели бы "ушедшими");
 //   - Steam его тоже не показывает (если инвентарь прочитался): показывает —
 //     значит, точно на месте;
-//   - так два прохода подряд, с промежутком GONE_CONFIRM_MS: разовый кривой
-//     ответ лот не снимет.
+//   - так в двух разных снимках инвентаря CSFloat, снятых с промежутком не
+//     меньше GONE_CONFIRM_MS: разовый кривой ответ лот не снимет.
 // "Пропало" больше GONE_MASS_LIMIT лотов разом — скорее сбой ответа, чем
 // продажи: ничего не снимаем, отчёт говорит владельцу проверить руками.
+//
+// Инвентарь CSFloat дорогой (см. meInventory): сначала дешёвый Steam — все
+// лоты там видны, значит, всё на месте, и CSFloat не спрашиваем. Иначе берём
+// снимок не старше GONE_INVENTORY_MAX_AGE_MS.
 const GONE_CONFIRM_MS = 4 * 60 * 1000;
+const GONE_INVENTORY_MAX_AGE_MS = 15 * 60 * 1000;
 const GONE_MASS_LIMIT = 5;
-const goneSeen = new Map(); // assetId -> когда впервые не нашли (ms)
+const goneSeen = new Map(); // assetId -> время снимка CSFloat, где его впервые не нашли (ms)
 
 const describeListing = (l) => ({
   listingId: String(l.id),
@@ -510,7 +567,7 @@ function delistGone({ apply = true, fetchSteamInventory = null, now = Date.now }
       goneSeen.clear();
     } else {
       try {
-        confirmed = await goneListings(apiKey, steamId, rest, report, { fetchSteamInventory, t: now() });
+        confirmed = await goneListings(apiKey, steamId, rest, report, { fetchSteamInventory, now });
       } catch (err) {
         // Сверка не прошла (CSFloat не отдал инвентарь) — проданные всё равно снимаем.
         failure = err;
@@ -560,30 +617,35 @@ function delistGone({ apply = true, fetchSteamInventory = null, now = Date.now }
  * Заполняет report.waiting и report.held ("пропало" слишком много — снимать
  * нельзя, вернёт пустой список).
  */
-async function goneListings(apiKey, steamId, rest, report, { fetchSteamInventory, t }) {
-  const invRaw = await api(apiKey, "GET", "/me/inventory");
-  const inv = Array.isArray(invRaw) ? invRaw : invRaw?.data || invRaw?.items || [];
-  // Пустой инвентарь при висящих лотах — это сбой ответа, а не продажа всего.
-  if (!inv.length) throw new Error("инвентарь CSFloat пришёл пустым — не сверяю");
-  const inCsfloat = new Set(inv.map((it) => String(it.asset_id ?? it.item?.asset_id ?? "")));
+async function goneListings(apiKey, steamId, rest, report, { fetchSteamInventory, now = Date.now }) {
+  const assetOf = (l) => String(l.item.asset_id);
   let inSteam = null;
   if (fetchSteamInventory) {
     try {
       const items = await fetchSteamInventory(String(steamId));
       if (items?.length) inSteam = new Set(items.map((i) => String(i.assetId)));
     } catch {
-      // Steam недоступен — сверяем только по CSFloat (две проверки подряд)
+      // Steam недоступен — сверяем только по CSFloat (два снимка)
     }
   }
+  // Что Steam показывает — точно на месте; остальное (в том числе свежие
+  // предметы под защитой трейда) проверяем по CSFloat.
+  const unsure = rest.filter((l) => !(inSteam && inSteam.has(assetOf(l))));
+  const unsureIds = new Set(unsure.map(assetOf));
+  for (const a of [...goneSeen.keys()]) if (!unsureIds.has(a)) goneSeen.delete(a);
+  if (!unsure.length) return [];
 
-  const missing = rest.filter((l) => {
-    const a = String(l.item.asset_id);
-    return !inCsfloat.has(a) && !(inSteam && inSteam.has(a));
-  });
-  const missingIds = new Set(missing.map((l) => String(l.item.asset_id)));
+  const { items: inv, at } = await meInventory(apiKey, { maxAgeMs: GONE_INVENTORY_MAX_AGE_MS, now });
+  // Пустой инвентарь при висящих лотах — это сбой ответа, а не продажа всего.
+  if (!inv.length) throw new Error("инвентарь CSFloat пришёл пустым — не сверяю");
+  const inCsfloat = new Set(inv.map((it) => String(it.asset_id ?? it.item?.asset_id ?? "")));
+
+  const missing = unsure.filter((l) => !inCsfloat.has(assetOf(l)));
+  const missingIds = new Set(missing.map(assetOf));
   for (const a of [...goneSeen.keys()]) if (!missingIds.has(a)) goneSeen.delete(a);
-  for (const a of missingIds) if (!goneSeen.has(a)) goneSeen.set(a, t);
-  const confirmed = missing.filter((l) => t - goneSeen.get(String(l.item.asset_id)) >= GONE_CONFIRM_MS);
+  // Время — снимка, а не прохода: тот же снимок из кэша второй раз ничего не подтвердит.
+  for (const a of missingIds) if (!goneSeen.has(a)) goneSeen.set(a, at);
+  const confirmed = missing.filter((l) => at - goneSeen.get(assetOf(l)) >= GONE_CONFIRM_MS);
   report.waiting = missing.filter((l) => !confirmed.includes(l)).map(describeListing);
   if (missing.length > GONE_MASS_LIMIT) {
     report.held = { missing: missing.map(describeListing), limit: GONE_MASS_LIMIT };
@@ -599,4 +661,4 @@ function summary(report) {
   return `${report.apply ? "" : "план (ничего не менялось): "}выставлено ${count("list")}, переоценено ${count("reprice")}, снято ${count("delist")}, пропущено ${count("skip")}${errors ? `, ошибок ${errors}` : ""}`;
 }
 
-module.exports = { run, summary, settings, decide, api, topBuyOrder, ownedItems, delistGone, GONE_MASS_LIMIT, _goneSeen: goneSeen };
+module.exports = { run, summary, settings, decide, api, meInventory, topBuyOrder, ownedItems, delistGone, GONE_MASS_LIMIT, _goneSeen: goneSeen, _inventoryCache: inventoryCache };
