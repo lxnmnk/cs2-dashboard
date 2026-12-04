@@ -326,6 +326,17 @@ async function runOnce(rows, config, { apply = false, adopt = false } = {}) {
   const note = (action, item, extra = {}) =>
     actions.push({ action, name: item.rowKey || item.name, float: item.float ?? null, ...extra });
 
+  // 0. Без adopt ручные лоты не наши: если раньше (в режиме all) бот взял
+  //    такой лот под себя — отпускаем, цену больше не меняем и не снимаем.
+  //    Дальше он виден как "уже выставлен руками".
+  if (!adopt) {
+    for (const [assetId, tracked] of Object.entries(state.listings)) {
+      if (!tracked.adoptedAt) continue;
+      note("forget", tracked, { price: tracked.price, reason: "выставлен руками — не трогаю" });
+      delete state.listings[assetId];
+    }
+  }
+
   // 1. Наши лоты: что с ними стало с прошлого раза.
   for (const [assetId, tracked] of Object.entries(state.listings)) {
     let listing;
