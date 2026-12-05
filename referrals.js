@@ -442,8 +442,44 @@ function ownerReport(customerName) {
   return { payouts, referrers };
 }
 
+/**
+ * Реферальні партнери (setPartner) — рядками для таблиці "Partners & promo
+ * codes" у панелі власника, поруч із партнерськими промокодами. Угоди, обсяг
+ * і маржа — з продажів, де цей партнер записаний як той, хто запросив;
+ * рахуються так само, як у промокодів (promoCodes.addSale).
+ */
+function partnersReport(customerName) {
+  const data = load();
+  const sales = skinbuxSales.loadAll();
+  return Object.entries(data.members)
+    .filter(([, m]) => m.partner && m.code)
+    .map(([steamId, m]) => {
+      const row = { deals: 0, volume: 0, margin: 0, customers: new Set() };
+      for (const s of sales) if (s.referrerSteamId === steamId) promoCodes.addSale(row, s);
+      const balance = balanceOf(steamId, data);
+      return {
+        steamId,
+        name: customerName(steamId),
+        code: m.code,
+        bonusPercent: friendBonusOf(steamId, data),
+        clicks: (m.codes || []).reduce((sum, c) => sum + (data.clicks[c] || 0), 0),
+        friends: friendsOf(steamId, data).length,
+        customers: row.customers.size,
+        deals: row.deals,
+        volume: row.volume,
+        margin: row.margin,
+        percent: levelFor(friendsVolume(steamId, data)).percent,
+        // Нараховано і ще не виплачено (разом із тим, що в холді).
+        owed: round2(balance.pending + balance.available + balance.requested),
+        pending: balance.pending,
+      };
+    })
+    .sort((a, b) => b.margin - a.margin);
+}
+
 module.exports = {
   FRIEND_BONUS_PERCENT,
+  partnersReport,
   LEVELS,
   MIN_WITHDRAW,
   ownerOfCode,

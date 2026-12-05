@@ -176,17 +176,7 @@ function report(sales) {
     const key = normalize(sale.promoCode);
     const row = byCode.get(key);
     if (!row) continue;
-    if (["cancelled", "reverted"].includes(sale.status)) continue;
-
-    const skinbux = (sale.items || []).reduce((sum, it) => {
-      if (it.skinbuxCents != null) return sum + Number(it.skinbuxCents) / 100;
-      if (it.skinbuxBid != null) return sum + Number(it.skinbuxBid);
-      return sum;
-    }, 0);
-    row.deals++;
-    row.volume = round2(row.volume + (Number(sale.totalPrice) || 0));
-    row.margin = round2(row.margin + (skinbux - (Number(sale.totalPrice) || 0)));
-    if (sale.steamId) row.customers.add(String(sale.steamId));
+    addSale(row, sale);
   }
 
   return [...byCode.values()]
@@ -199,8 +189,26 @@ function report(sales) {
     .sort((a, b) => b.margin - a.margin);
 }
 
+/**
+ * Додати продаж у рядок звіту { deals, volume, margin, customers: Set }.
+ * Скасовані й відкочені не рахуються. Маржа — Skinbux мінус те, що віддали
+ * клієнту. Так само рахує рядки реферальних партнерів (referrals.js).
+ */
+function addSale(row, sale) {
+  if (["cancelled", "reverted"].includes(sale.status)) return;
+  const skinbux = (sale.items || []).reduce((sum, it) => {
+    if (it.skinbuxCents != null) return sum + Number(it.skinbuxCents) / 100;
+    if (it.skinbuxBid != null) return sum + Number(it.skinbuxBid);
+    return sum;
+  }, 0);
+  row.deals++;
+  row.volume = round2(row.volume + (Number(sale.totalPrice) || 0));
+  row.margin = round2(row.margin + (skinbux - (Number(sale.totalPrice) || 0)));
+  if (sale.steamId) row.customers.add(String(sale.steamId));
+}
+
 function round2(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
 
-module.exports = { loadAll, find, activeCampaign, inWindow, upsert, remove, countClick, report, normalize, COOKIE_NAME, COOKIE_DAYS, CODE_RE, RESERVED };
+module.exports = { loadAll, find, activeCampaign, inWindow, upsert, remove, countClick, report, addSale, normalize, COOKIE_NAME, COOKIE_DAYS, CODE_RE, RESERVED };

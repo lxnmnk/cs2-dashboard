@@ -3162,12 +3162,33 @@ async function loadPromoCodes() {
   }
   if (!data.ok) return;
 
-  if (!data.codes.length) {
+  const partners = data.partners || [];
+  if (!data.codes.length && !partners.length) {
     body.innerHTML = '<tr><td colspan="9" class="empty-row">No partners yet — add a code above and give out the link.</td></tr>';
     return;
   }
 
-  body.innerHTML = data.codes
+  // Реферальні партнери (referral-partner.js): код клієнта з власним бонусом
+  // другу. Партнеру йде відсоток від продажів друзів за рівнем реферальної
+  // програми; змінюється скриптом на сервері, не цією формою.
+  const partnerRows = partners
+    .map((p) => {
+      const link = `${location.origin}/${p.code}`;
+      return `<tr>
+        <td><b>${escapeHtml(p.code.toUpperCase())}</b><br><span class="na">referral partner · ${escapeHtml(p.name || p.steamId)}</span></td>
+        <td><a href="${escapeHtml(link)}" target="_blank">/${escapeHtml(p.code)}</a> · +${p.bonusPercent}% client</td>
+        <td>${p.clicks || 0}</td>
+        <td>${p.customers} <span class="na" title="linked to this code for good">(${p.friends} linked)</span></td>
+        <td>${p.deals}</td>
+        <td>${fmtMoney(p.volume)}</td>
+        <td class="profit">${fmtMoney(p.margin)}</td>
+        <td>${fmtMoney(p.owed)} <span class="na">(${p.percent}% of volume${p.pending ? `, ${fmtMoney(p.pending)} on hold` : ""})</span></td>
+        <td><span class="na">set via referral-partner.js</span></td>
+      </tr>`;
+    })
+    .join("");
+
+  body.innerHTML = partnerRows + data.codes
     .map((c) => {
       const link = `${location.origin}/${c.code}`;
       return `<tr${c.active ? "" : ' class="debt-repaid"'}>

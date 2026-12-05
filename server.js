@@ -1370,7 +1370,7 @@ app.post("/api/referrals/payouts/:id", requireSiteOwner, (req, res) => {
 
 // ---- Партнери й промокоди (панель власника) ----
 app.get("/api/promo-codes", requireSiteOwner, (req, res) => {
-  res.json({ ok: true, codes: promoCodes.report(skinbuxSales.loadAll()) });
+  res.json({ ok: true, codes: promoCodes.report(skinbuxSales.loadAll()), partners: referrals.partnersReport(customerNameOf) });
 });
 
 app.post("/api/promo-codes", requireSiteOwner, (req, res) => {
