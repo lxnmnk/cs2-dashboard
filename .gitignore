@@ -44,3 +44,7 @@ cryptoWithdrawals.json
 binanceRefills.json
 savedAddresses.json
 priceHistory/
+
+# Сесії входу (sessionStore.js) — фактично ключі входу, не код
+sessions.json
+sessions.json.tmp

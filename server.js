@@ -3,6 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const express = require("express");
 const session = require("express-session");
+const { createFileStore } = require("./sessionStore");
 const multer = require("multer");
 const compression = require("compression");
 
@@ -188,9 +189,12 @@ async function refreshPrices() {
 // Аккаунты общие на цены, но у каждого свой трекер сделок (см. trades.js).
 // Открытой регистрации нет — учётки заводит владелец сервера через create-user.js.
 app.use(express.json());
+// Сесії переживають рестарт (деплой): лежать у sessions.json, див. sessionStore.js.
+const sessionStore = createFileStore(session, { file: path.join(__dirname, "sessions.json") });
 app.use(
   session({
     secret: process.env.SESSION_SECRET,
+    store: sessionStore,
     resave: false,
     saveUninitialized: false,
     cookie: {
@@ -4016,6 +4020,8 @@ app.listen(PORT, async () => {
 // чтобы не оставался висящий процесс Chrome.
 process.on("SIGINT", async () => {
   console.log("\n[*] Останавливаюсь...");
+  // Спершу сесії: щоб після рестарту ніхто не вилетів із сайту.
+  sessionStore.flushSync();
   await closeBrowser().catch(() => {});
   process.exit(0);
 });

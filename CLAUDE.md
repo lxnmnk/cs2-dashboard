@@ -25,7 +25,7 @@ Arbitrage, Capital) + Telegram-боты. Node/Express (CommonJS), данные �
 На сервере живые данные; локальные копии старые. Не `scp`-шить и не перезаписывать:
 `trades.json`, `capital.json`, `skinbuxSales.json`, `customers.json`, `customerBalances.json`,
 `debts.json`, `expenses.json`, `promoCodes.json`, `pricingSettings.json`, `csfloatAutoListings.json`,
-`csfloatAutoBargains.json`, `csfloatReserved.json`, `skinbuxPurchases.json`, `cryptoTopups.json`, `cryptoWithdrawals.json`, `binanceRefills.json`, `savedAddresses.json`, `sellAdvisorState.json`, `telegramArbSubscribers.json`, папку `priceHistory/` и прочие
+`csfloatAutoBargains.json`, `csfloatReserved.json`, `skinbuxPurchases.json`, `cryptoTopups.json`, `cryptoWithdrawals.json`, `binanceRefills.json`, `savedAddresses.json`, `sellAdvisorState.json`, `telegramArbSubscribers.json`, `sessions.json` (сессии входа — после рестарта по ним клиенты остаются залогинены), папку `priceHistory/` и прочие
 файлы состояния. `config.json` — код (настройки), его деплоить можно.
 
 ## Секреты
