@@ -205,7 +205,12 @@ function buyoutRowHtml(trade, source) {
 
   const profitClass = r.profitUsd >= 0 ? "profit-positive" : "profit-negative";
   const details = [
-    r.matchedBy === "float" ? `same float as a CSFloat listing (${r.float.toFixed(4)})` : "similar item on CSFloat",
+    r.matchedBy === "own"
+      ? `your own item in your ${sourceLabel(source)} inventory${r.float != null ? ` (${r.float.toFixed(4)})` : ""}`
+      : r.matchedBy === "float"
+        ? `same float as a CSFloat listing (${r.float.toFixed(4)})`
+        : "similar item on CSFloat",
+    r.ownNote ? `not your own copy — ${r.ownNote}` : null,
     r.floatRange === "any" ? "nobody sells one with a close float — any float of this wear" : null,
     r.csfloatPrice != null ? `CSFloat ask ${fmtMoney(r.csfloatPrice)}` : null,
     `checked ${new Date(r.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,

@@ -114,8 +114,9 @@ function api(method, path, body) {
 
 const pageCache = new Map(); // `${partner}|${search}|${page}` -> { at, items, totalPages }
 
+// partner = null — свой инвентарь владельца (тот, что он видит на skins.com/inventory).
 async function fetchPage(partner, search, page) {
-  const key = `${partner}|${search}|${page}`;
+  const key = `${partner ?? "self"}|${search}|${page}`;
   const cached = pageCache.get(key);
   if (cached && Date.now() - cached.at < PAGE_TTL_MS) return cached;
 
@@ -125,8 +126,8 @@ async function fetchPage(partner, search, page) {
     sortOrder: "desc",
     page: String(page),
     limit: String(PAGE_LIMIT),
-    customTradeUrl: tradeLinkFor(partner),
   });
+  if (partner != null) query.set("customTradeUrl", tradeLinkFor(partner));
   const data = await api("GET", `/inventory?${query}`);
   const entry = {
     at: Date.now(),
@@ -258,6 +259,36 @@ async function findItems(partner, opts) {
   }
 }
 
+/**
+ * Наш собственный экземпляр в инвентаре владельца на skins.com — ровно та
+ * цена, что стоит на его карточке с кнопкой Sell. Ищем по assetId, если
+ * skins.com его отдаёт, иначе по float. null — такого предмета там нет
+ * (продан, ещё не пришёл, лежит на другом аккаунте).
+ */
+async function findOwnItem({ base, float, assetId }) {
+  if (float == null && !assetId) return null;
+  const search = searchTermFor(base);
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const { items, totalPages } = await fetchPage(null, search, page);
+    const hit = items.find((it) => {
+      const n = normalize(it);
+      if (n.name !== base) return false;
+      const itemAsset = pick(it, ["assetId", "assetid", "asset_id"]) ?? pick(it.metadata || {}, ["assetId", "assetid", "asset_id"]);
+      if (assetId && itemAsset != null) return String(itemAsset) === String(assetId);
+      return float != null && n.float != null && Math.abs(n.float - float) < OWN_FLOAT_TOLERANCE;
+    });
+    if (hit) return normalize(hit);
+    if (page >= totalPages || !items.length) break;
+  }
+  return null;
+}
+// float у них бывает округлён до 6 знаков.
+const OWN_FLOAT_TOLERANCE = 2e-6;
+
 // skins.com платит за название и качество — float и паттерн на цену не
-// влияют (сверено владельцем 12.11.2026), поэтому buyoutLookup их не учитывает.
-module.exports = { findItems, searchTermFor, ignoresFloat: true };
+// влияют (сверено владельцем 12.11.2026), поэтому в чужом инвентаре годится
+// любой экземпляр с тем же названием. Но цена в чужом инвентаре (через Custom
+// Delivery) расходилась с карточкой владельца (Case Hardened MW: 120.04 против
+// 122.56, 05.12.2026; причина не выяснена), поэтому для своей позиции сначала
+// смотрим её саму в своём инвентаре — findOwnItem.
+module.exports = { findItems, findOwnItem, searchTermFor, ignoresFloat: true };

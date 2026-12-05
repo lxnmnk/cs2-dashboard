@@ -102,17 +102,53 @@ function missText(items, base, phase) {
  * marketHashName — как на сайте, с суффиксом фазы для доплеров
  * ("★ Talon Knife | Doppler (Minimal Wear) - Ruby").
  */
-async function buyoutPrice(source, marketHashName, { minFloat = null, maxFloat = null, debug = false } = {}) {
+async function buyoutPrice(source, marketHashName, { minFloat = null, maxFloat = null, own = null, debug = false } = {}) {
   const adapter = SOURCES[source];
   if (!adapter) throw new Error(`Неизвестная площадка: ${source}`);
   const useFloat = !adapter.ignoresFloat;
+  const ownFloat = own?.float ?? null;
   if (!useFloat) minFloat = maxFloat = null;
 
-  const cacheKey = `${source}|${marketHashName}|${minFloat}|${maxFloat}`;
+  const cacheKey = `${source}|${marketHashName}|${minFloat}|${maxFloat}|${own ? `${own.assetId ?? ""}:${ownFloat ?? ""}` : ""}`;
   const hit = cache.get(cacheKey);
   if (!debug && hit && Date.now() - hit.at < RESULT_TTL_MS) return { ...hit.result, cached: true };
 
   const { base, phase } = stripPhaseSuffix(marketHashName);
+
+  // Своя позиция: сначала сам предмет в инвентаре владельца на площадке —
+  // это та же цена, что он видит на её карточке. Чужой экземпляр того же
+  // названия площадка может оценить иначе.
+  let ownNote = null;
+  if (own && adapter.findOwnItem) {
+    try {
+      const item = await adapter.findOwnItem({ base, phase, float: ownFloat, assetId: own.assetId ?? null });
+      if (item) {
+        const price = item.price > 0 ? item.price : null;
+        const result = {
+          ok: true,
+          source,
+          price,
+          priceReal: item.priceReal ?? null,
+          instant: !item.skipReason && price != null,
+          skipReason: item.skipReason || (price == null ? "не берёт этот предмет — цену не назвали" : null),
+          matchedBy: "own",
+          floatRange: null,
+          csfloatPrice: null,
+          float: item.float ?? ownFloat,
+          phase: item.phase || phase || null,
+          limits: null,
+          checkedAt: new Date().toISOString(),
+        };
+        cache.set(cacheKey, { at: Date.now(), result });
+        return debug ? { ...result, rawItem: item.raw } : result;
+      }
+      ownNote = "в своём инвентаре на площадке этого предмета не нашёл";
+    } catch (err) {
+      if (err.auth || err.timeout) throw err;
+      // Не молчим: цена дальше будет по чужому экземпляру, и это видно в окне.
+      ownNote = `свой инвентарь на площадке не открылся: ${err.message}`;
+    }
+  }
   let listings = await csfloatListings(base, { phase, minFloat, maxFloat });
   // Рядом по float никто не продаёт — берём любой экземпляр того же качества:
   // цена чуть менее точная, но лучше, чем ничего.
@@ -122,7 +158,8 @@ async function buyoutPrice(source, marketHashName, { minFloat = null, maxFloat =
     floatRange = "any";
   }
   if (!listings.length) {
-    return { ok: false, reason: "На CSFloat нет открытых лотов с таким предметом — не у кого посмотреть цену" };
+    const why = "На CSFloat нет открытых лотов с таким предметом — не у кого посмотреть цену";
+    return { ok: false, reason: ownNote ? `${ownNote}; ${why}` : why };
   }
 
   const tried = [];
@@ -178,6 +215,7 @@ async function buyoutPrice(source, marketHashName, { minFloat = null, maxFloat =
       float: item.float ?? listing.float,
       phase: item.phase || phase || null,
       limits: inv.limits || null,
+      ownNote,
       checkedAt: new Date().toISOString(),
     };
     cache.set(cacheKey, { at: Date.now(), result });

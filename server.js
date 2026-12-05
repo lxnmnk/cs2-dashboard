@@ -2958,7 +2958,9 @@ app.post("/api/trades/:id/buyout/:source", requireSiteOwner, async (req, res) =>
     ? { minFloat: round4(Math.max(0, f - BUYOUT_FLOAT_SPREAD)), maxFloat: round4(Math.min(1, f + BUYOUT_FLOAT_SPREAD)) }
     : {};
   try {
-    const result = await buyoutPrice(req.params.source, trade.marketHashName, range);
+    // own — сам предмет позиции: площадка сначала ищет его в инвентаре владельца.
+    const own = { float: Number.isFinite(f) ? f : null, assetId: trade.assetId || null };
+    const result = await buyoutPrice(req.params.source, trade.marketHashName, { ...range, own });
     if (result.ok && result.price != null) {
       result.profitUsd = round2(result.price - trade.buyPrice);
       result.profitPercent = trade.buyPrice > 0 ? round2(((result.price - trade.buyPrice) / trade.buyPrice) * 100) : null;
