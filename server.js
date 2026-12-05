@@ -614,6 +614,25 @@ const CLEAN_PUBLIC_ROUTES = {
   "/ru/trade": "swap-ru.html",
   "/en/trade": "swap-en.html",
 };
+// Розділ Trade (обмін) можна вимкнути в config.json: trade.enabled = false.
+// Тоді сторінки обміну ведуть на "Купити скіни" (там же витрачається
+// trade-баланс, що вже є в клієнтів), а API обміну відповідає TRADE_DISABLED:
+// без цього стара вкладка чи пряме посилання могли б і далі здавати й купувати.
+const TRADE_ENABLED = config.trade?.enabled !== false;
+app.use((req, res, next) => {
+  if (TRADE_ENABLED) return next();
+  const page = req.path.match(/^(\/ru|\/en)?\/trade\/?$/) || req.path.match(/^\/swap(-ru|-en)?\.html$/);
+  if (page && req.method === "GET") {
+    const lang = page[1] ? `/${page[1].replace(/^[/-]/, "")}` : "";
+    return res.redirect(`${lang}/buy`);
+  }
+  const marketApi = req.path.startsWith("/api/public/market") || req.path === "/api/account/market/buy";
+  if (req.path === "/api/account/trade-sell" || (marketApi && (req.query.mode === "trade" || req.body?.mode === "trade"))) {
+    return res.status(403).json({ ok: false, error: "TRADE_DISABLED" });
+  }
+  next();
+});
+
 for (const [route, file] of Object.entries(CLEAN_PUBLIC_ROUTES)) {
   app.get(route, (req, res) => res.sendFile(path.join(__dirname, "public", file)));
 }
