@@ -454,6 +454,7 @@ const PUBLIC_PATHS = new Set([
   "/api/account/referral/code",
   "/api/account/referral/withdraw",
   "/api/account/sell",
+  "/api/account/sell-accounts",
   "/api/account/trade-sell",
   "/api/account/sales",
   "/api/webhooks/skinbux",
@@ -956,8 +957,11 @@ app.get("/api/account/inventory", async (req, res) => {
   const disc = discountFor(req, { tradeMode, payoutMethod });
   // Ціна без акції — щоб кошик показав "було → стало". Лише коли різниця є.
   const showBase = disc.promo?.campaign && disc.baseDiscount !== disc.discount;
+  // Інший акаунт клієнта (?account=<steamId>) — лише з дозволу власника.
+  const account = customers.sellAccountOf(freshCustomer(req), req.query.account);
+  if (!account) return res.status(403).json({ ok: false, error: "ACCOUNT_NOT_ALLOWED" });
   try {
-    const { items: rawItems } = await loadClientInventory(req.session.customer.steamId, {
+    const { items: rawItems } = await loadClientInventory(account.steamId, {
       force: req.query.refresh === "1",
     });
     // Предметы, которые в принципе никогда не торгуются (медали, монеты,
@@ -1044,6 +1048,70 @@ app.post("/api/account/trade-url", (req, res) => {
   }
 });
 
+// Інші акаунти клієнта для продажу (лише з дозволу власника, див.
+// customers.sellAccountOf). Ім'я й аватар беремо зі Steam, щоб у кабінеті
+// було видно, який це акаунт.
+app.post("/api/account/sell-accounts", async (req, res) => {
+  const customer = freshCustomer(req);
+  if (!customer) return res.status(401).json({ ok: false, error: "NOT_LOGGED_IN" });
+  if (!customer.foreignTrade) return res.status(403).json({ ok: false, error: "NOT_ALLOWED" });
+  const tradeUrl = String(req.body?.tradeUrl || "").trim();
+  const accountId = customers.steamIdFromTradeUrl(tradeUrl);
+  if (!accountId) return res.status(400).json({ ok: false, error: "BAD_TRADE_URL" });
+  let profile = {};
+  try {
+    profile = await recipientProfile(accountId);
+  } catch (err) {
+    console.warn("[sell-accounts] профиль Steam не прочитался:", err.message);
+  }
+  try {
+    const updated = customers.addSellAccount(customer.steamId, tradeUrl, profile);
+    req.session.customer = updated;
+    res.json({ ok: true, customer: updated });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+// ?steamId= — а не /:steamId: публічні шляхи (PUBLIC_PATHS) звіряються точно.
+app.delete("/api/account/sell-accounts", (req, res) => {
+  const customer = freshCustomer(req);
+  if (!customer) return res.status(401).json({ ok: false, error: "NOT_LOGGED_IN" });
+  try {
+    const updated = customers.removeSellAccount(customer.steamId, req.query.steamId);
+    req.session.customer = updated;
+    res.json({ ok: true, customer: updated });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+// Панель власника: кому дозволено продавати з інших акаунтів.
+app.get("/api/foreign-trade", requireSiteOwner, (req, res) => {
+  const list = customers
+    .list()
+    .filter((c) => c.foreignTrade || (c.sellAccounts || []).length)
+    .map((c) => ({
+      steamId: c.steamId,
+      name: c.displayName || null,
+      allowed: !!c.foreignTrade,
+      since: c.foreignTradeAt || null,
+      accounts: (c.sellAccounts || []).map((a) => ({ steamId: a.steamId, name: a.name || null })),
+    }));
+  res.json({ ok: true, customers: list });
+});
+
+app.post("/api/foreign-trade", requireSiteOwner, (req, res) => {
+  const steamId = String(req.body?.steamId || "").trim();
+  if (!/^7656\d{13}$/.test(steamId)) return res.status(400).json({ ok: false, error: "Нужен Steam ID64 (17 цифр, начинается на 7656)" });
+  try {
+    const c = customers.setForeignTrade(steamId, !!req.body?.allowed);
+    res.json({ ok: true, steamId: c.steamId, allowed: !!c.foreignTrade });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
 // Продажа клієнтом кількох предметів одразу через Skinbux — предмет(и)
 // реально йдуть у Steam-бота Skinbux, гроші по завершенню приходять на
 // баланс Skinbux власника сайту (див. skinbuxTransactions.js). Ціну НЕ
@@ -1062,7 +1130,11 @@ const PAYOUT_METHODS = new Set(["card", "crypto"]);
 async function sellCustomerItems(req, res, { tradeMode }) {
   if (!req.session.customer) return res.status(401).json({ ok: false, error: "NOT_LOGGED_IN" });
   const customer = freshCustomer(req);
-  if (!customer.tradeUrl) return res.status(400).json({ ok: false, error: "NO_TRADE_URL" });
+  // З якого акаунта забираємо предмети: свій або інший акаунт клієнта, якому
+  // власник це дозволив (customers.sellAccountOf). Гроші — завжди клієнту.
+  const account = customers.sellAccountOf(customer, req.body?.accountSteamId);
+  if (!account) return res.status(403).json({ ok: false, error: "ACCOUNT_NOT_ALLOWED" });
+  if (!account.tradeUrl) return res.status(400).json({ ok: false, error: "NO_TRADE_URL" });
 
   // Код із посилання міг лишитись у сесії з часів до входу — закріплюємо до
   // розрахунку цін, щоб бонус друга вже був у ціні.
@@ -1099,7 +1171,7 @@ async function sellCustomerItems(req, res, { tradeMode }) {
   try {
     // Для продажу — завжди свіжий інвентар, повз хвилинний кеш: у ньому
     // ціна Skinbux, а вона встигає змінитись, і тоді INVALID_PRICE.
-    const { items: rawItems } = await loadClientInventory(customer.steamId, { force: true });
+    const { items: rawItems } = await loadClientInventory(account.steamId, { force: true });
     // Більше, ніж Skinbux зараз прийме, — одразу кажемо скільки можна, а не
     // чекаємо його відмови на весь продаж.
     const pickedIds = new Set(assetIds);
@@ -1178,7 +1250,7 @@ async function sellCustomerItems(req, res, { tradeMode }) {
     }));
     const { result, items: soldItems } = await skinbuxTx.requestSellRepricing(
       process.env.SKINBUX_API_KEY,
-      { items: skinbuxItems, steamId: customer.steamId, tradeUrl: customer.tradeUrl },
+      { items: skinbuxItems, steamId: account.steamId, tradeUrl: account.tradeUrl },
       { minCentsByAsset: Object.fromEntries(items.map((it) => [it.assetId, Math.round(it.price * 100)])) }
     );
     // Якщо Skinbux переназвав ціну — у журнал пишемо ту, за якою реально
@@ -1199,6 +1271,9 @@ async function sellCustomerItems(req, res, { tradeMode }) {
       id: result.id,
       steamId: customer.steamId,
       customerName: customer.displayName,
+      // Продано з іншого акаунта клієнта (з дозволу власника): звідти пішов
+      // обмін. null — зі свого.
+      sellAccountSteamId: account.own ? null : account.steamId,
       items,
       totalPrice,
       offerId: result.offerId,

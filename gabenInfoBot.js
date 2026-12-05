@@ -38,7 +38,9 @@ function amountLine(sale, uahRateSell) {
   return uah ? `$${owed.toFixed(2)} ≈ ${uah.toLocaleString("uk-UA")} ₴` : `$${owed.toFixed(2)}`;
 }
 
-const clientLine = (sale) => `${sale.customerName || "—"} (${sale.steamId})`;
+const clientLine = (sale) =>
+  `${sale.customerName || "—"} (${sale.steamId})` +
+  (sale.sellAccountSteamId ? `\nС другого аккаунта: ${sale.sellAccountSteamId} — обмен оттуда, деньги клиенту` : "");
 
 /** Новая продажа на сайте — обмен ещё не принят. */
 async function notifySaleCreated(sale, { uahRateSell } = {}) {

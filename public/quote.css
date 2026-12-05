@@ -1333,6 +1333,51 @@ a.sender-line { color: var(--gold); }
 
 .deal-offer-link { display: inline-block; margin-top: 8px; font-size: 13px; }
 
+/* Вибір акаунта для продажу — лише кому власник дозволив продавати з інших акаунтів. */
+.sell-accounts { margin-bottom: 12px; }
+.sell-accounts-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sell-accounts-title { font-size: var(--t-sm); color: var(--muted); margin-right: 2px; }
+.sell-account-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.sell-account-chip.active { border-color: var(--gold-line); background: var(--gold-soft); }
+.sell-account-pick,
+.sell-account-remove {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--t-sm);
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.sell-account-chip.active .sell-account-pick { color: var(--gold); }
+.sell-account-pick img { width: 18px; height: 18px; border-radius: 50%; }
+.sell-account-remove { padding: 5px 9px 5px 2px; color: var(--muted); }
+.sell-account-remove:hover { color: var(--red); }
+.sell-accounts-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.sell-account-url {
+  flex: 1;
+  min-width: 220px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--t-sm);
+}
+.sell-accounts-status { font-size: var(--t-sm); color: var(--red); }
+.sell-accounts .card-hint { margin: 6px 0 0; }
+
 /* Кнопка "Оновити інвентар" — праворуч над сіткою предметів */
 /* Панель над сіткою інвентаря: оновити, сортування, вибір усього і підсумок. */
 .inventory-head {

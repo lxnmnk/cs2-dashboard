@@ -353,6 +353,27 @@
       </table>
     </div>
 
+    <!-- Продаж з інших акаунтів: кому дозволено додати в кабінеті посилання на
+         обмін інших своїх акаунтів і продавати з них (гроші — йому). -->
+    <div class="section-title">Selling from other accounts <span class="section-hint">only these clients can add other accounts' trade links in their cabinet and sell from them; the money goes to the client</span></div>
+    <section class="trade-form">
+      <label>Client Steam ID64
+        <input id="foreignTradeInput" type="text" maxlength="17" placeholder="7656119…" />
+      </label>
+      <button id="foreignTradeAllowBtn">Allow</button>
+      <span id="foreignTradeStatus" class="field-hint"></span>
+    </section>
+    <div class="table-card">
+      <table id="foreignTradeTable">
+        <thead>
+          <tr><th>Client</th><th>Steam ID</th><th>Status</th><th>Their other accounts</th><th></th></tr>
+        </thead>
+        <tbody id="foreignTradeBody">
+          <tr><td colspan="5" class="loading">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+
     <!-- Реферальна програма клієнтів (referrals.js): заявки на вивід, які
          треба переказати руками, і хто скільки людей приводить. -->
     <div class="section-title">Referral payouts <span class="section-hint">clients asking to withdraw what they earned for inviting friends — transfer by hand, then mark it paid</span></div>

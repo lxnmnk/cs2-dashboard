@@ -37,6 +37,14 @@ const CFG = window.ACCOUNT_CONFIG;
 let MIN_SALE = 10;
 // Іде запит продажу — кнопку не вмикаємо, хоч би що перемалювало кошик.
 let selling = false;
+// З якого акаунта продаємо: null — свій; steamId — інший акаунт клієнта
+// (лише кому власник дозволив, ACCOUNT_CUSTOMER.foreignTrade).
+let sellAccount = null;
+try {
+  sellAccount = localStorage.getItem("sellAccount") || null;
+} catch {
+  sellAccount = null;
+}
 
 const inventoryListEl = document.getElementById("inventoryList");
 const inventoryLoadingEl = document.getElementById("inventoryLoading");
@@ -537,13 +545,14 @@ let cart = []; // [{ assetId, marketHashName, price }] — по одному н�
 
 // Кошик переживає перемикання мови (UA/RU/EN — різні сторінки). Зберігаємо
 // лише assetId, а ціни при відновленні беремо свіжі з інвентарю.
-const CART_KEY = "sellCart";
+// Кошик свій для кожного акаунта: у різних інвентарях різні предмети.
+const cartKey = () => (sellAccount ? `sellCart:${sellAccount}` : "sellCart");
 let cartRestored = false;
 
 function saveCart() {
   if (!cartRestored) return; // інвентар ще не завантажився — не затираємо збережене
   try {
-    localStorage.setItem(CART_KEY, JSON.stringify(cart.map((it) => it.assetId)));
+    localStorage.setItem(cartKey(), JSON.stringify(cart.map((it) => it.assetId)));
   } catch {
     // приватний режим — просто не запам'ятаємо
   }
@@ -564,7 +573,7 @@ function cartEntry(item) {
 function restoreCart() {
   let saved = [];
   try {
-    saved = JSON.parse(localStorage.getItem(CART_KEY) || "[]");
+    saved = JSON.parse(localStorage.getItem(cartKey()) || "[]");
   } catch {
     saved = [];
   }
@@ -633,7 +642,7 @@ function setSelling(on) {
 
 sellAutoBtn?.addEventListener("click", async () => {
   if (!cart.length) return;
-  if (!window.ACCOUNT_CUSTOMER?.tradeUrl) {
+  if (!sellAccount && !window.ACCOUNT_CUSTOMER?.tradeUrl) {
     sellStatusEl.textContent = needTradeUrlFirst;
     if (tradeUrlMissingEl) tradeUrlMissingEl.style.display = "block";
     return;
@@ -661,6 +670,7 @@ sellAutoBtn?.addEventListener("click", async () => {
         payoutMethod,
         payoutDetails,
         useReferralBalance: useReferralInput.checked,
+        accountSteamId: sellAccount,
       }),
     });
     data = await res.json();
@@ -821,7 +831,175 @@ function inventorySkeletons(count = 12) {
     .join("");
 }
 
+// ---- Продаж з інших акаунтів (з дозволу власника) ----
+const SELL_ACCOUNTS_TEXT = {
+  uk: {
+    title: "З якого акаунта продаємо:",
+    mine: "Мій акаунт",
+    add: "+ Додати акаунт",
+    placeholder: "Посилання на обмін іншого акаунта",
+    save: "Додати",
+    cancel: "Скасувати",
+    remove: "Прибрати акаунт",
+    hint: "Обмін прийде на вибраний акаунт, гроші — тобі.",
+    errors: {
+      BAD_TRADE_URL: "Це не посилання на обмін Steam",
+      OWN_ACCOUNT: "Це посилання твого ж акаунта",
+      NOT_ALLOWED: "Продаж з інших акаунтів тобі не ввімкнено",
+      TOO_MANY_ACCOUNTS: "Забагато акаунтів — прибери зайвий",
+    },
+    failed: "Не вдалося: ",
+  },
+  ru: {
+    title: "С какого аккаунта продаём:",
+    mine: "Мой аккаунт",
+    add: "+ Добавить аккаунт",
+    placeholder: "Ссылка на обмен другого аккаунта",
+    save: "Добавить",
+    cancel: "Отмена",
+    remove: "Убрать аккаунт",
+    hint: "Обмен придёт на выбранный аккаунт, деньги — тебе.",
+    errors: {
+      BAD_TRADE_URL: "Это не ссылка на обмен Steam",
+      OWN_ACCOUNT: "Это ссылка твоего же аккаунта",
+      NOT_ALLOWED: "Продажа с других аккаунтов тебе не включена",
+      TOO_MANY_ACCOUNTS: "Слишком много аккаунтов — убери лишний",
+    },
+    failed: "Не получилось: ",
+  },
+  en: {
+    title: "Sell from account:",
+    mine: "My account",
+    add: "+ Add account",
+    placeholder: "Trade link of the other account",
+    save: "Add",
+    cancel: "Cancel",
+    remove: "Remove account",
+    hint: "The trade offer goes to the selected account, the money goes to you.",
+    errors: {
+      BAD_TRADE_URL: "That's not a Steam trade link",
+      OWN_ACCOUNT: "That's your own account's link",
+      NOT_ALLOWED: "Selling from other accounts isn't enabled for you",
+      TOO_MANY_ACCOUNTS: "Too many accounts — remove one first",
+    },
+    failed: "Failed: ",
+  },
+}[{ ru: "ru", en: "en" }[document.documentElement.lang] || "uk"];
+
+const sellAccountsEl = document.getElementById("sellAccounts");
+let sellAccountsAdding = false;
+
+function chooseSellAccount(steamId) {
+  if ((steamId || null) === sellAccount) return;
+  sellAccount = steamId || null;
+  try {
+    if (sellAccount) localStorage.setItem("sellAccount", sellAccount);
+    else localStorage.removeItem("sellAccount");
+  } catch {
+    // приватний режим — вибір не запам'ятаємо
+  }
+  // Інший інвентар — інший кошик.
+  inventoryItems = [];
+  cart = [];
+  cartRestored = false;
+  renderCart();
+  inventoryRetries = 0;
+  loadInventory({ refresh: true });
+}
+
+function renderSellAccounts() {
+  if (!sellAccountsEl) return;
+  const me = window.ACCOUNT_CUSTOMER;
+  if (!me?.foreignTrade) {
+    sellAccountsEl.style.display = "none";
+    if (sellAccount) sellAccount = null;
+    return;
+  }
+  const accounts = me.sellAccounts || [];
+  if (sellAccount && !accounts.some((a) => a.steamId === sellAccount)) sellAccount = null;
+  const T = SELL_ACCOUNTS_TEXT;
+  const chip = (id, label, avatar, removable) => `
+    <span class="sell-account-chip${(id || null) === sellAccount ? " active" : ""}">
+      <button type="button" class="sell-account-pick" data-account="${escapeHtml(id || "")}">
+        ${avatar ? `<img src="${escapeHtml(avatar)}" alt="" />` : ""}${escapeHtml(label)}
+      </button>${removable ? `<button type="button" class="sell-account-remove" data-remove="${escapeHtml(id)}" title="${escapeHtml(T.remove)}">×</button>` : ""}
+    </span>`;
+  sellAccountsEl.style.display = "block";
+  sellAccountsEl.innerHTML = `
+    <div class="sell-accounts-row">
+      <span class="sell-accounts-title">${escapeHtml(T.title)}</span>
+      ${chip(null, `${T.mine} · ${me.displayName || me.steamId}`, me.avatar, false)}
+      ${accounts.map((a) => chip(a.steamId, a.name || a.steamId, a.avatar, true)).join("")}
+      ${sellAccountsAdding ? "" : `<button type="button" class="btn-small sell-account-add">${escapeHtml(T.add)}</button>`}
+    </div>
+    ${
+      sellAccountsAdding
+        ? `<div class="sell-accounts-form">
+            <input type="url" class="sell-account-url" placeholder="${escapeHtml(T.placeholder)}" />
+            <button type="button" class="btn-small sell-account-save">${escapeHtml(T.save)}</button>
+            <button type="button" class="btn-small sell-account-cancel">${escapeHtml(T.cancel)}</button>
+            <span class="sell-accounts-status"></span>
+          </div>`
+        : ""
+    }
+    <p class="card-hint">${escapeHtml(T.hint)}</p>`;
+
+  sellAccountsEl.querySelectorAll(".sell-account-pick").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      chooseSellAccount(btn.dataset.account || null);
+      renderSellAccounts();
+    })
+  );
+  sellAccountsEl.querySelectorAll(".sell-account-remove").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      const data = await fetch(`/api/account/sell-accounts?steamId=${encodeURIComponent(btn.dataset.remove)}`, { method: "DELETE" })
+        .then((r) => r.json())
+        .catch(() => ({ ok: false }));
+      if (!data.ok) return;
+      window.ACCOUNT_CUSTOMER = data.customer;
+      if (btn.dataset.remove === sellAccount) chooseSellAccount(null);
+      renderSellAccounts();
+    })
+  );
+  sellAccountsEl.querySelector(".sell-account-add")?.addEventListener("click", () => {
+    sellAccountsAdding = true;
+    renderSellAccounts();
+    sellAccountsEl.querySelector(".sell-account-url")?.focus();
+  });
+  sellAccountsEl.querySelector(".sell-account-cancel")?.addEventListener("click", () => {
+    sellAccountsAdding = false;
+    renderSellAccounts();
+  });
+  sellAccountsEl.querySelector(".sell-account-save")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const status = sellAccountsEl.querySelector(".sell-accounts-status");
+    const tradeUrl = sellAccountsEl.querySelector(".sell-account-url").value.trim();
+    btn.disabled = true;
+    const data = await fetch("/api/account/sell-accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tradeUrl }),
+    })
+      .then((r) => r.json())
+      .catch(() => ({ ok: false, error: SELLING_TEXT.network }));
+    btn.disabled = false;
+    if (!data.ok) {
+      status.textContent = T.errors[data.error] || `${T.failed}${data.error}`;
+      return;
+    }
+    window.ACCOUNT_CUSTOMER = data.customer;
+    sellAccountsAdding = false;
+    const added = data.customer.sellAccounts?.[data.customer.sellAccounts.length - 1];
+    renderSellAccounts();
+    if (added) {
+      chooseSellAccount(added.steamId);
+      renderSellAccounts();
+    }
+  });
+}
+
 async function loadInventory({ refresh = false } = {}) {
+  renderSellAccounts();
   if (inventoryRefreshBtn) inventoryRefreshBtn.disabled = true;
   // Привидів показуємо лише на першому завантаженні: при оновленні вже є що
   // показувати, і підміна готового списку сірими картками виглядала б як
@@ -836,6 +1014,7 @@ async function loadInventory({ refresh = false } = {}) {
     // Спосіб виплати — бо від нього залежить акція (лише на картку).
     const params = new URLSearchParams({ payout: payoutMethod });
     if (refresh) params.set("refresh", "1");
+    if (sellAccount) params.set("account", sellAccount);
     const res = await fetch(`/api/account/inventory?${params}`);
     data = await res.json();
   } catch {
@@ -844,6 +1023,12 @@ async function loadInventory({ refresh = false } = {}) {
 
   inventoryLoadingEl.style.display = "none";
   if (inventoryRefreshBtn) inventoryRefreshBtn.disabled = false;
+
+  // Акаунт прибрали чи власник забрав дозвіл — повертаємось до свого.
+  if (data.error === "ACCOUNT_NOT_ALLOWED" && sellAccount) {
+    chooseSellAccount(null);
+    return;
+  }
 
   if (!data.ok) {
     // Тимчасові причини (ціни на сервері ще не завантажились; Steam ліміт по

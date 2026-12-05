@@ -2812,6 +2812,7 @@ fetch("/api/me")
     loadClientSales();
     loadPricingSettings();
     loadPromoCodes();
+    loadForeignTrade();
     loadReferrals();
     loadReviews();
     loadCustomerBalances();
@@ -3243,6 +3244,67 @@ document.getElementById("promoSaveBtn")?.addEventListener("click", async () => {
   if (!data.ok) return;
   setTimeout(() => (status.textContent = ""), 2000);
   loadPromoCodes();
+});
+
+// ---- Продаж з інших акаунтів (тільки власник) ----
+// Кому дозволено додати в кабінеті посилання на обмін інших своїх акаунтів
+// і продавати з них. Гроші — клієнту, обмін — з вибраного акаунта.
+async function loadForeignTrade() {
+  const body = document.getElementById("foreignTradeBody");
+  if (!body) return;
+  let data;
+  try {
+    data = await (await fetch("/api/foreign-trade")).json();
+  } catch {
+    data = { ok: false };
+  }
+  if (!data.ok) {
+    body.innerHTML = '<tr><td colspan="5" class="empty-row">Failed to load</td></tr>';
+    return;
+  }
+  if (!data.customers.length) {
+    body.innerHTML = '<tr><td colspan="5" class="empty-row">Nobody yet — enter a client Steam ID above.</td></tr>';
+    return;
+  }
+  body.innerHTML = data.customers
+    .map(
+      (c) => `<tr${c.allowed ? "" : ' class="debt-repaid"'}>
+        <td>${escapeHtml(c.name || "—")}</td>
+        <td><a href="https://steamcommunity.com/profiles/${escapeHtml(c.steamId)}" target="_blank">${escapeHtml(c.steamId)}</a></td>
+        <td>${c.allowed ? "allowed" : "off"}${c.since ? `<br><span class="na">${fmtDate(c.since)}</span>` : ""}</td>
+        <td>${
+          c.accounts.length
+            ? c.accounts
+                .map((a) => `<a href="https://steamcommunity.com/profiles/${escapeHtml(a.steamId)}" target="_blank">${escapeHtml(a.name || a.steamId)}</a>`)
+                .join("<br>")
+            : '<span class="na">none yet</span>'
+        }</td>
+        <td><button class="btn-small ${c.allowed ? "btn-danger" : "btn-secondary"}" data-foreign="${escapeHtml(c.steamId)}" data-allow="${c.allowed ? "0" : "1"}">${c.allowed ? "Revoke" : "Allow"}</button></td>
+      </tr>`
+    )
+    .join("");
+  body.querySelectorAll("[data-foreign]").forEach((btn) =>
+    btn.addEventListener("click", () => setForeignTrade(btn.dataset.foreign, btn.dataset.allow === "1"))
+  );
+}
+
+async function setForeignTrade(steamId, allowed) {
+  const status = document.getElementById("foreignTradeStatus");
+  const data = await fetch("/api/foreign-trade", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ steamId, allowed }),
+  })
+    .then((r) => r.json())
+    .catch(() => ({ ok: false, error: "network error" }));
+  status.textContent = data.ok ? (allowed ? "allowed" : "revoked") : data.error;
+  if (data.ok) setTimeout(() => (status.textContent = ""), 2000);
+  loadForeignTrade();
+}
+
+document.getElementById("foreignTradeAllowBtn")?.addEventListener("click", () => {
+  const input = document.getElementById("foreignTradeInput");
+  setForeignTrade(input.value.trim(), true).then(() => (input.value = ""));
 });
 
 // ---- Проценты (только владелец) ----

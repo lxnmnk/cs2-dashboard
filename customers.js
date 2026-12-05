@@ -84,9 +84,85 @@ function setTradeUrl(steamId, tradeUrl) {
   return customer;
 }
 
+// ---- Продаж з інших акаунтів (тільки з дозволу власника) ----
+// Звичайний клієнт продає лише зі свого акаунта — того, яким увійшов. Кому
+// власник дозволив (foreignTrade, панель My Trades), той додає в кабінеті
+// посилання на обмін інших своїх акаунтів (sellAccounts) і продає з них:
+// інвентар і обмін — того акаунта, гроші — клієнту, який увійшов.
+// Без дозволу збережені акаунти лишаються, але не працюють.
+const MAX_SELL_ACCOUNTS = 10;
+
+function setForeignTrade(steamId, allowed) {
+  const customers = loadCustomers();
+  const customer = customers.find((c) => c.steamId === String(steamId));
+  if (!customer) throw new Error("Клиент ещё не входил на сайт — пусть сначала войдёт через Steam");
+  customer.foreignTrade = !!allowed;
+  customer.foreignTradeAt = new Date().toISOString();
+  saveCustomers(customers);
+  return customer;
+}
+
+function addSellAccount(steamId, tradeUrl, profile = {}) {
+  const accountId = steamIdFromTradeUrl(tradeUrl);
+  if (!accountId) throw new Error("BAD_TRADE_URL");
+  const customers = loadCustomers();
+  const customer = customers.find((c) => c.steamId === String(steamId));
+  if (!customer) throw new Error("NOT_LOGGED_IN");
+  if (!customer.foreignTrade) throw new Error("NOT_ALLOWED");
+  if (accountId === customer.steamId) throw new Error("OWN_ACCOUNT");
+  const accounts = (customer.sellAccounts || []).filter((a) => a.steamId !== accountId);
+  if (accounts.length >= MAX_SELL_ACCOUNTS) throw new Error("TOO_MANY_ACCOUNTS");
+  accounts.push({
+    steamId: accountId,
+    tradeUrl: tradeUrl.trim(),
+    name: profile.name || null,
+    avatar: profile.avatar || null,
+    addedAt: new Date().toISOString(),
+  });
+  customer.sellAccounts = accounts;
+  saveCustomers(customers);
+  return customer;
+}
+
+function removeSellAccount(steamId, accountId) {
+  const customers = loadCustomers();
+  const customer = customers.find((c) => c.steamId === String(steamId));
+  if (!customer) throw new Error("NOT_LOGGED_IN");
+  customer.sellAccounts = (customer.sellAccounts || []).filter((a) => a.steamId !== String(accountId));
+  saveCustomers(customers);
+  return customer;
+}
+
+/**
+ * З якого акаунта продавати: { steamId, tradeUrl, own }. Без accountId чи зі
+ * своїм — власний акаунт клієнта. Чужий — лише з дозволом і лише зі списку
+ * клієнта; інакше null.
+ */
+function sellAccountOf(customer, accountId) {
+  if (!customer) return null;
+  const id = accountId ? String(accountId) : null;
+  if (!id || id === String(customer.steamId)) return { steamId: String(customer.steamId), tradeUrl: customer.tradeUrl || null, own: true };
+  if (!customer.foreignTrade) return null;
+  const a = (customer.sellAccounts || []).find((x) => x.steamId === id);
+  return a ? { steamId: a.steamId, tradeUrl: a.tradeUrl, name: a.name || null, own: false } : null;
+}
+
 // Все клиенты — для панели владельца (список балансов, подсказки по Steam ID).
 function list() {
   return loadCustomers();
 }
 
-module.exports = { list, upsertBySteamId, findBySteamId, setTradeUrl, isValidTradeUrl, steamIdFromPartner, steamIdFromTradeUrl };
+module.exports = {
+  list,
+  upsertBySteamId,
+  findBySteamId,
+  setTradeUrl,
+  isValidTradeUrl,
+  steamIdFromPartner,
+  steamIdFromTradeUrl,
+  setForeignTrade,
+  addSellAccount,
+  removeSellAccount,
+  sellAccountOf,
+  MAX_SELL_ACCOUNTS,
+};

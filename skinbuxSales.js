@@ -54,12 +54,15 @@ function saveAll(sales) {
 // виплати: ми винні йому totalPrice + referralTopUp.
 // reviewBonusPercent — разовий бонус за відгук, який увійшов у ціну цього продажу.
 // welcomeBonusPercent — бонус WELCOME за перший продаж, якщо діяв саме він.
-function record({ id, steamId, customerName, items, totalPrice, offerId, expiresAt, botSteamId, botProfile, kind, payoutMethod, payoutDetails, promoCode, referrerSteamId, referralPercent, referralTopUp, reviewBonusPercent, welcomeBonusPercent, uahRate }) {
+function record({ id, steamId, customerName, sellAccountSteamId, items, totalPrice, offerId, expiresAt, botSteamId, botProfile, kind, payoutMethod, payoutDetails, promoCode, referrerSteamId, referralPercent, referralTopUp, reviewBonusPercent, welcomeBonusPercent, uahRate }) {
   const sales = loadAll();
   const sale = {
     id,
     steamId,
     customerName,
+    // Обмін пішов з іншого акаунта клієнта (з дозволу власника), не з того,
+    // яким він увійшов. null — зі свого.
+    sellAccountSteamId: sellAccountSteamId ? String(sellAccountSteamId) : null,
     kind: kind === "trade" ? "trade" : "sell",
     payoutMethod: payoutMethod || null,
     payoutDetails: payoutDetails || null,
