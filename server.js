@@ -334,10 +334,11 @@ function referralRejection(steamId, code) {
  */
 function referralBonusFor(req) {
   const steamId = req.session?.customer?.steamId;
-  if (steamId && referrals.referrerOf(steamId)) return referrals.FRIEND_BONUS_PERCENT;
-  if (!steamId && req.session?.referral && referrals.ownerOfCode(req.session.referral.code)) {
-    return referrals.FRIEND_BONUS_PERCENT;
-  }
+  // Бонус залежить від того, чий код: у партнерів він свій (referrals.friendBonusOf).
+  const referrer = steamId && referrals.referrerOf(steamId);
+  if (referrer) return referrals.friendBonusOf(referrer);
+  const owner = !steamId && req.session?.referral && referrals.ownerOfCode(req.session.referral.code);
+  if (owner) return referrals.friendBonusOf(owner);
   return 0;
 }
 
@@ -1298,7 +1299,7 @@ app.post("/api/account/promo", (req, res) => {
     }
     return res.json({
       ok: true,
-      promo: effectivePromo(req, { code: raw.toLowerCase(), bonusPercent: referrals.FRIEND_BONUS_PERCENT, referral: true }),
+      promo: effectivePromo(req, { code: raw.toLowerCase(), bonusPercent: referrals.friendBonusOf(referrals.ownerOfCode(raw)), referral: true }),
     });
   }
 

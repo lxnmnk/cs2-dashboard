@@ -3,7 +3,9 @@
 //
 // Правила (їх же показує кабінет, див. public/referral.js):
 //   - друг за кодом отримує +FRIEND_BONUS_PERCENT до ціни своїх продажів —
-//     це наша знижка, зменшена на бонус, як у партнерських кодів;
+//     це наша знижка, зменшена на бонус, як у партнерських кодів. Партнерам
+//     власник ставить свій бонус (friendBonusPercent, setPartner) і видає код
+//     без умови "вже продавав";
 //   - той, хто запросив, отримує відсоток від суми продажів друга — за
 //     рівнем (LEVELS), який залежить від того, скільки продали всі його
 //     друзі разом. Відсоток фіксується в момент продажу: новий рівень діє на
@@ -32,6 +34,10 @@ const promoCodes = require("./promoCodes");
 const FILE = path.join(__dirname, "referrals.json");
 
 const FRIEND_BONUS_PERCENT = 1;
+// Партнерам (стрімерам тощо) власник дає код з більшим бонусом другу —
+// поле friendBonusPercent у записі учасника (ставить referral-partner.js).
+// Більше за цю межу не даємо: бонус платимо з власної знижки.
+const MAX_FRIEND_BONUS_PERCENT = 10;
 // Рівні — за сумою продажів усіх друзів (у доларах, без скасованих).
 const LEVELS = [
   { key: "start", minVolume: 0, percent: 0.5 },
@@ -173,6 +179,36 @@ function bind(friendSteamId, code, via) {
 
 function referrerOf(steamId) {
   return load().members[String(steamId)]?.referredBy || null;
+}
+
+/** Скільки бонусу дає код цієї людини її друзям: свій у партнера, інакше звичайний. */
+function friendBonusOf(referrerSteamId, data = load()) {
+  const own = Number(data.members[String(referrerSteamId)]?.friendBonusPercent);
+  return own > 0 ? own : FRIEND_BONUS_PERCENT;
+}
+
+/**
+ * Власник робить людину партнером: видає їй саме цей код (без умови "вже
+ * продавала") і свій бонус другу. Код має бути вільним — партнерський
+ * промокод з такою назвою спершу треба видалити в панелі.
+ */
+function setPartner(steamId, wanted, friendBonusPercent) {
+  const key = normalize(wanted);
+  if (!promoCodes.CODE_RE.test(key)) throw new Error("Код — 3–20 латинських літер, цифр, дефіс або підкреслення");
+  const bonus = Number(friendBonusPercent);
+  if (!(bonus > 0 && bonus <= MAX_FRIEND_BONUS_PERCENT)) throw new Error(`Бонус другу — від 0 до ${MAX_FRIEND_BONUS_PERCENT}%`);
+  const data = load();
+  const m = member(data, steamId);
+  if (!(m.codes || []).includes(key)) {
+    if (isCodeTaken(key, data)) throw new Error(`Код "${key}" вже зайнятий (промокод, адреса сторінки чи код іншого клієнта)`);
+    m.codes = [...(m.codes || []), key];
+  }
+  m.code = key;
+  m.codeCreatedAt = m.codeCreatedAt || new Date().toISOString();
+  m.friendBonusPercent = bonus;
+  m.partner = true;
+  save(data);
+  return { steamId: String(steamId), code: key, friendBonusPercent: bonus };
 }
 
 /** Яким кодом людина закріпилась — показати його в кошику при наступних візитах. */
@@ -317,7 +353,7 @@ function summary(steamId, { displayName, customerName } = {}) {
       .map(({ id, amount, method, network, status, createdAt, paidAt }) => ({ id, amount, method, network, status, createdAt, paidAt }))
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)),
     rules: {
-      friendBonusPercent: FRIEND_BONUS_PERCENT,
+      friendBonusPercent: friendBonusOf(steamId, data),
       minWithdraw: MIN_WITHDRAW,
     },
     referredBy: m.referredBy ? true : false,
@@ -417,6 +453,8 @@ module.exports = {
   bind,
   referrerOf,
   referredCodeOf,
+  friendBonusOf,
+  setPartner,
   accrualForSale,
   summary,
   requestWithdraw,
